@@ -1,6 +1,5 @@
 // src/components/CoconutWrappedModal.jsx
-import { useState, useRef, useEffect } from 'react';
-import NumberFlow from '@number-flow/react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { toPng } from 'html-to-image';
 import {
   X,
@@ -41,20 +40,65 @@ function formatInt(num) {
   return Math.round(num || 0).toLocaleString('th-TH');
 }
 
-function formatScaleValue(item) {
-  return item.value.toLocaleString('th-TH', {
+function formatScaleValue(item, ratio = 1) {
+  const scaled = item.value * ratio;
+  return scaled.toLocaleString('th-TH', {
     minimumFractionDigits: item.decimals,
     maximumFractionDigits: item.decimals,
   });
 }
 
+/**
+ * Smooth constant-rate (linear) count-up using requestAnimationFrame.
+ * Stores { key, value } so state updates only happen inside rAF callbacks.
+ */
+function useConstantRateCounter(target, durationMs, active, triggerKey) {
+  const key = `${triggerKey}:${target}:${durationMs}:${active}`;
+  const [state, setState] = useState({ key, value: 0 });
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const safeTarget = Number(target) || 0;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    let rafId = null;
+    const startTime = performance.now();
+
+    const tick = (now) => {
+      if (prefersReducedMotion || durationMs <= 0 || safeTarget === 0) {
+        setState({ key, value: safeTarget });
+        return;
+      }
+      const elapsed = now - startTime;
+      const progress = Math.min(1, elapsed / durationMs);
+      setState({ key, value: safeTarget * progress });
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [key, target, durationMs, active]);
+
+  return state.key === key ? state.value : 0;
+}
+
 export default function CoconutWrappedModal({ isOpen, onClose, storyData, scalePair }) {
   const [slide, setSlide] = useState(0);
-  const [revealed, setRevealed] = useState(false);
+  const [slide1Count, setSlide1Count] = useState(0);
   const [dropReplayKey, setDropReplayKey] = useState(0);
   const [exportState, setExportState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const touchStartXRef = useRef(null);
   const cardRef = useRef(null);
+
+  const handleCountUpdate = useCallback((count) => {
+    setSlide1Count(count);
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -67,43 +111,52 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const timer = window.setTimeout(() => setRevealed(true), 120);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, slide, dropReplayKey]);
+  const totalUnits = storyData?.totalUnits ?? 0;
+  const totalProfit = storyData?.totalProfit ?? 0;
+  const activeDays = storyData?.activeDays ?? 0;
+  const avgUnitsPerDay = storyData?.avgUnitsPerDay ?? 0;
+  const bestDay = storyData?.bestDay ?? null;
+  const bestMonth = storyData?.bestMonth ?? null;
+
+  // Slide 2: ~1.8s smooth linear count-up
+  const bestDayUnitsAnim = useConstantRateCounter(bestDay?.units ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestDayProfitAnim = useConstantRateCounter(bestDay?.profit ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestMonthUnitsAnim = useConstantRateCounter(bestMonth?.units ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestMonthProfitAnim = useConstantRateCounter(bestMonth?.profit ?? 0, 1800, isOpen && slide === 1, slide);
+
+  // Slide 3: activeDays ~1.5s, profit ~280,000 THB/second
+  const profitDurationMs = Math.max(1200, Math.min(6000, Math.round((Math.abs(totalProfit) / 280000) * 1000)));
+  const activeDaysAnim = useConstantRateCounter(activeDays, 1500, isOpen && slide === 2, slide);
+  const avgUnitsAnim = useConstantRateCounter(avgUnitsPerDay, 1500, isOpen && slide === 2, slide);
+  const totalProfitAnim = useConstantRateCounter(totalProfit, profitDurationMs, isOpen && slide === 2, slide);
 
   if (!isOpen || !storyData) return null;
 
-  const {
-    buddhistYear,
-    totalUnits,
-    totalProfit,
-    activeDays,
-    avgUnitsPerDay,
-    bestDay,
-    bestMonth,
-  } = storyData;
+  const { buddhistYear } = storyData;
 
   const activeScalePair =
     Array.isArray(scalePair) && scalePair.length === 2
       ? scalePair
       : getDynamicScalePair(totalUnits, 0);
 
+  const slide1Ratio = totalUnits > 0 ? Math.min(1, slide1Count / totalUnits) : 1;
+
   const goToSlide = (nextSlide) => {
-    setRevealed(false);
+    if (nextSlide === 0 && slide !== 0) {
+      setSlide1Count(0);
+    }
     setSlide(nextSlide);
   };
 
   const handleClose = () => {
     setSlide(0);
-    setRevealed(false);
+    setSlide1Count(0);
     setExportState('idle');
     onClose();
   };
 
   const handleReplay = () => {
-    setRevealed(false);
+    setSlide1Count(0);
     setDropReplayKey((k) => k + 1);
   };
 
@@ -192,18 +245,21 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
               <p className="text-sm sm:text-base text-emerald-200 font-medium">
                 ยอดขายมะพร้าวตลอดปี {buddhistYear}
               </p>
-              <div className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-white">
-                <NumberFlow
-                  value={revealed ? Math.round(totalUnits) : 0}
-                  locales="th-TH"
-                  format={{ maximumFractionDigits: 0 }}
-                  suffix=" ลูก"
-                />
+              <div
+                data-testid="wrapped-slide1-count"
+                className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-white"
+              >
+                {formatInt(slide1Count)} ลูก
               </div>
             </div>
 
-            <div className="space-y-2">
-              <CoconutDropCanvas totalUnits={totalUnits} replayKey={dropReplayKey} />
+            <div className="space-y-2.5">
+              <CoconutDropCanvas
+                totalUnits={totalUnits}
+                ratePerSecond={10000}
+                replayKey={dropReplayKey}
+                onCountUpdate={handleCountUpdate}
+              />
               <button
                 type="button"
                 onClick={handleReplay}
@@ -225,16 +281,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                     <IconComp size={20} className="text-emerald-300 shrink-0" />
                     <div className="min-w-0">
                       <p className="text-sm sm:text-base font-semibold text-white tabular-nums">
-                        {item.label}{' '}
-                        <NumberFlow
-                          value={revealed ? item.value : 0}
-                          locales="th-TH"
-                          format={{
-                            minimumFractionDigits: item.decimals,
-                            maximumFractionDigits: item.decimals,
-                          }}
-                        />{' '}
-                        {item.unit}
+                        {item.label} {formatScaleValue(item, slide1Ratio)} {item.unit}
                       </p>
                       <p className="text-xs text-emerald-200/80 tabular-nums">{item.detail}</p>
                     </div>
@@ -262,18 +309,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                     {bestDay.dateLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้{' '}
-                    <NumberFlow
-                      value={revealed ? Math.round(bestDay.units) : 0}
-                      locales="th-TH"
-                      format={{ maximumFractionDigits: 0 }}
-                    />{' '}
-                    ลูก | กำไร{' '}
-                    <NumberFlow
-                      value={revealed ? Math.round(bestDay.profit) : 0}
-                      locales="th-TH"
-                      format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
-                    />
+                    ขายได้ {formatInt(bestDayUnitsAnim)} ลูก | กำไร ฿{formatInt(bestDayProfitAnim)}
                   </p>
                 </>
               ) : (
@@ -292,18 +328,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                     {bestMonth.monthLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้{' '}
-                    <NumberFlow
-                      value={revealed ? Math.round(bestMonth.units) : 0}
-                      locales="th-TH"
-                      format={{ maximumFractionDigits: 0 }}
-                    />{' '}
-                    ลูก | กำไร{' '}
-                    <NumberFlow
-                      value={revealed ? Math.round(bestMonth.profit) : 0}
-                      locales="th-TH"
-                      format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
-                    />
+                    ขายได้ {formatInt(bestMonthUnitsAnim)} ลูก | กำไร ฿{formatInt(bestMonthProfitAnim)}
                   </p>
                 </>
               ) : (
@@ -322,21 +347,10 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
             <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-1.5">
               <p className="text-sm text-emerald-200 font-medium">จำนวนวันที่เปิดขาย</p>
               <div className="text-4xl font-bold text-white tabular-nums">
-                <NumberFlow
-                  value={revealed ? Math.round(activeDays) : 0}
-                  locales="th-TH"
-                  format={{ maximumFractionDigits: 0 }}
-                  suffix=" วัน"
-                />
+                {formatInt(activeDaysAnim)} วัน
               </div>
               <p className="text-base text-emerald-100 tabular-nums">
-                เฉลี่ยวันละ{' '}
-                <NumberFlow
-                  value={revealed ? Math.round(avgUnitsPerDay) : 0}
-                  locales="th-TH"
-                  format={{ maximumFractionDigits: 0 }}
-                />{' '}
-                ลูก
+                เฉลี่ยวันละ {formatInt(avgUnitsAnim)} ลูก
               </p>
             </div>
 
@@ -345,12 +359,11 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                 <TrendingUp size={16} />
                 <span>กำไรสุทธิทั้งปี</span>
               </div>
-              <div className="text-4xl font-bold text-emerald-300 tabular-nums">
-                <NumberFlow
-                  value={revealed ? Math.round(totalProfit) : 0}
-                  locales="th-TH"
-                  format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
-                />
+              <div
+                data-testid="wrapped-slide3-profit"
+                className="text-4xl font-bold text-emerald-300 tabular-nums"
+              >
+                ฿{formatInt(totalProfitAnim)}
               </div>
             </div>
           </div>
@@ -392,7 +405,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                 <div style={{ fontSize: '12px', color: '#a7f3d0', marginTop: '4px', lineHeight: 1.5 }}>
                   {activeScalePair.map((item) => (
                     <div key={item.id}>
-                      {item.label}: {formatScaleValue(item)} {item.unit}
+                      {item.label}: {formatScaleValue(item, 1)} {item.unit}
                     </div>
                   ))}
                 </div>

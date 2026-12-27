@@ -1,209 +1,264 @@
 // src/components/CoconutDropCanvas.jsx
 import { useEffect, useRef } from 'react';
 
-const MAX_VISUAL_COCONUTS = 65;
+const COCONUT_SHADES = ['#1B4332', '#2D6A4F', '#40916C', '#74C69D'];
+const HIGHLIGHT_COLOR = 'rgba(216, 243, 220, 0.42)';
+const MAX_DURATION_SEC = 6.5;
+const MIN_DURATION_SEC = 0.8;
 
-function createParticles(count, width, height, settled = false) {
-  const radius = Math.max(8, Math.min(12.5, width / 30));
-  const particles = [];
-
-  for (let i = 0; i < count; i += 1) {
-    const cols = Math.max(1, Math.floor((width - radius * 2) / (radius * 2.05)));
-    const row = Math.floor(i / cols);
-    const col = i % cols;
-    const rowShift = row % 2 === 1 ? radius * 0.95 : 0;
-    const seededJitter = Math.sin(i * 12.9898) * radius * 0.45;
-    const xBase = radius + col * radius * 2.05 + rowShift + seededJitter;
-    const x = Math.max(radius, Math.min(width - radius, xBase));
-
-    const targetY = height - radius - row * (radius * 1.72);
-    const y = settled
-      ? Math.max(radius, targetY)
-      : -radius * 2 - (i % 9) * radius * 1.4 - Math.floor(i / 9) * radius * 3.8;
-
-    particles.push({
-      x,
-      y,
-      vx: settled ? 0 : Math.cos(i * 78.233) * 0.65,
-      vy: settled ? 0 : 0.4,
-      r: radius * (0.94 + ((i * 17) % 11) * 0.012),
-      rot: ((i * 37) % 360) * (Math.PI / 180),
-      vrot: settled ? 0 : ((i % 2 === 0 ? 1 : -1) * 0.03),
-      delayFrames: settled ? 0 : Math.floor((i / count) * 58),
-    });
+function computeEffectiveRate(totalUnits, requestedRate) {
+  if (totalUnits <= 0) return requestedRate;
+  const duration = totalUnits / requestedRate;
+  if (duration > MAX_DURATION_SEC) {
+    return Math.ceil(totalUnits / MAX_DURATION_SEC);
   }
-
-  return particles;
+  if (duration < MIN_DURATION_SEC) {
+    return Math.max(1, totalUnits / MIN_DURATION_SEC);
+  }
+  return requestedRate;
 }
 
-function drawCoconut(ctx, p) {
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  ctx.rotate(p.rot);
-
-  // Organic husk body
+function stampCoconut(ctx, x, y, r, shadeIndex) {
+  ctx.fillStyle = COCONUT_SHADES[shadeIndex];
   ctx.beginPath();
-  ctx.arc(0, 0, p.r, 0, Math.PI * 2);
-  ctx.fillStyle = '#2D6A4F';
+  ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle darker contour
-  ctx.lineWidth = 1.2;
-  ctx.strokeStyle = '#1B4332';
-  ctx.stroke();
-
-  // Soft cream highlight
-  ctx.beginPath();
-  ctx.arc(-p.r * 0.32, -p.r * 0.32, p.r * 0.28, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(216, 243, 220, 0.38)';
-  ctx.fill();
-
-  // Three minimalist coconut pores
-  ctx.fillStyle = '#1B4332';
-  const poreR = Math.max(1.1, p.r * 0.12);
-  ctx.beginPath();
-  ctx.arc(p.r * 0.18, p.r * 0.12, poreR, 0, Math.PI * 2);
-  ctx.arc(p.r * 0.38, p.r * 0.28, poreR, 0, Math.PI * 2);
-  ctx.arc(p.r * 0.12, p.r * 0.36, poreR, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
+  if (r >= 2.5) {
+    ctx.fillStyle = HIGHLIGHT_COLOR;
+    ctx.beginPath();
+    ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
-export default function CoconutDropCanvas({ totalUnits = 0, replayKey = 0 }) {
+export default function CoconutDropCanvas({
+  totalUnits = 0,
+  ratePerSecond = 10000,
+  replayKey = 0,
+  onCountUpdate,
+}) {
   const canvasRef = useRef(null);
+  const onCountUpdateRef = useRef(onCountUpdate);
+
+  useEffect(() => {
+    onCountUpdateRef.current = onCountUpdate;
+  }, [onCountUpdate]);
 
   const safeUnits = Math.max(0, Math.round(Number(totalUnits) || 0));
-  const visualCount =
-    safeUnits <= 0 ? 0 : Math.min(MAX_VISUAL_COCONUTS, Math.max(12, safeUnits));
-  const unitsPerVisual =
-    visualCount > 0 ? Math.max(1, Math.round(safeUnits / visualCount)) : 0;
+  const effectiveRate = computeEffectiveRate(safeUnits, Math.max(1, ratePerSecond));
+  const rateLabel = Math.round(effectiveRate).toLocaleString('th-TH');
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || visualCount === 0) return undefined;
+    if (!canvas || safeUnits === 0) return undefined;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
-    const width = canvas.clientWidth || 320;
-    const height = canvas.clientHeight || 168;
+    const logicalWidth = Math.max(200, canvas.clientWidth || 320);
+    const logicalHeight = Math.max(120, canvas.clientHeight || 168);
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
+
+    canvas.width = Math.floor(logicalWidth * dpr);
+    canvas.height = Math.floor(logicalHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Offscreen baked layer for all settled coconuts
+    const settledCanvas = document.createElement('canvas');
+    settledCanvas.width = canvas.width;
+    settledCanvas.height = canvas.height;
+    const settledCtx = settledCanvas.getContext('2d');
+    if (!settledCtx) return undefined;
+    settledCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Auto-scaled radius targeting ~52% area coverage
+    const radius = Math.max(
+      1.1,
+      Math.min(
+        6.5,
+        Math.sqrt((logicalWidth * logicalHeight * 0.52) / Math.max(1, safeUnits * Math.PI))
+      )
+    );
+
+    const cols = Math.ceil(logicalWidth);
+    const heightMap = new Float32Array(cols);
+    const maxPileHeight = logicalHeight - radius * 2.2;
+
+    // Calibrated area per coconut so pile visibly rises bottom-to-top to ~60-65% max height
+    const rawArea = Math.PI * radius * radius * 1.15;
+    const targetFillArea = logicalWidth * maxPileHeight * 0.72;
+    const areaPerCoconut = Math.min(rawArea, targetFillArea / Math.max(1, safeUnits));
+    const spread = Math.max(1, Math.round(radius * 1.2));
+
+    const settleAt = (rawX, shadeIndex) => {
+      let col = Math.max(0, Math.min(cols - 1, Math.round(rawX)));
+
+      // 1-step natural slope roll check
+      if (col > 0 && heightMap[col - 1] < heightMap[col] - radius) {
+        col -= 1;
+      } else if (col + 1 < cols && heightMap[col + 1] < heightMap[col] - radius) {
+        col += 1;
+      }
+
+      const currentH = heightMap[col];
+      const settleY = Math.max(radius, logicalHeight - currentH - radius * 0.5);
+      stampCoconut(settledCtx, col, settleY, radius, shadeIndex);
+
+      const start = Math.max(0, col - spread);
+      const end = Math.min(cols - 1, col + spread);
+      const span = end - start + 1;
+      const dh = areaPerCoconut / span;
+
+      for (let c = start; c <= end; c += 1) {
+        const nextH = heightMap[c] + dh;
+        heightMap[c] = nextH > maxPileHeight ? maxPileHeight : nextH;
+      }
+    };
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-    const particles = createParticles(visualCount, width, height, prefersReducedMotion);
-
-    const render = () => {
-      ctx.clearRect(0, 0, width, height);
-      for (let i = 0; i < particles.length; i += 1) {
-        drawCoconut(ctx, particles[i]);
-      }
-    };
-
     if (prefersReducedMotion) {
-      render();
+      for (let i = 0; i < safeUnits; i += 1) {
+        const x = ((i * 2654435761) >>> 0) % cols;
+        const shade = i & 3;
+        settleAt(x, shade);
+      }
+      ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+      ctx.drawImage(settledCanvas, 0, 0, logicalWidth, logicalHeight);
+      onCountUpdateRef.current?.(safeUnits);
       return undefined;
     }
 
+    // Flat typed-array particle pool (O(1) swap-remove, zero GC churn)
+    const maxPool = Math.min(14000, Math.max(2000, Math.ceil(effectiveRate * 0.55) + 500));
+    const px = new Float32Array(maxPool);
+    const py = new Float32Array(maxPool);
+    const pvx = new Float32Array(maxPool);
+    const pvy = new Float32Array(maxPool);
+    const pshade = new Uint8Array(maxPool);
+
+    let activeCount = 0;
+    let spawnedCount = 0;
+    let spawnCarry = 0;
+    let lastTime = performance.now();
+    let lastEmitTime = 0;
+    let rng = (replayKey + 1) * 1664525 + 1013904223;
     let rafId = null;
-    let frame = 0;
-    const gravity = 0.42;
-    const damping = 0.28;
-    const maxFrames = 175; // ~2.9s max to guarantee idle battery stop
 
-    const step = () => {
-      frame += 1;
-      let totalKinetic = 0;
+    const nextRand = () => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng / 4294967296;
+    };
 
-      for (let i = 0; i < particles.length; i += 1) {
-        const p = particles[i];
-        if (frame < p.delayFrames) continue;
+    const gravity = 1900; // px/s^2 for crisp ~0.42s fall across ~168px canvas
+    const twoPi = Math.PI * 2;
 
-        p.vy += gravity;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vrot;
+    onCountUpdateRef.current?.(0);
 
-        // Walls
-        if (p.x - p.r < 0) {
-          p.x = p.r;
-          p.vx = Math.abs(p.vx) * 0.45;
-        } else if (p.x + p.r > width) {
-          p.x = width - p.r;
-          p.vx = -Math.abs(p.vx) * 0.45;
-        }
+    const step = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
 
-        // Floor
-        if (p.y + p.r > height) {
-          p.y = height - p.r;
-          if (Math.abs(p.vy) > 0.7) {
-            p.vy = -p.vy * damping;
+      // Spawn exact quota for this frame
+      if (spawnedCount < safeUnits) {
+        spawnCarry += effectiveRate * dt;
+        const toSpawn = Math.min(
+          safeUnits - spawnedCount,
+          Math.floor(spawnCarry)
+        );
+        spawnCarry -= toSpawn;
+
+        for (let s = 0; s < toSpawn; s += 1) {
+          const shade = (spawnedCount + s) & 3;
+          const x = radius + nextRand() * (logicalWidth - radius * 2);
+
+          if (activeCount < maxPool) {
+            px[activeCount] = x;
+            py[activeCount] = -radius - nextRand() * 28;
+            pvx[activeCount] = (nextRand() - 0.5) * 40;
+            pvy[activeCount] = 120 + nextRand() * 140;
+            pshade[activeCount] = shade;
+            activeCount += 1;
           } else {
-            p.vy = 0;
+            // Safety overflow: settle directly onto baked layer so 1:1 count is always exact
+            settleAt(x, shade);
           }
-          p.vx *= 0.78;
-          p.vrot *= 0.72;
         }
-
-        totalKinetic += Math.abs(p.vx) + Math.abs(p.vy);
+        spawnedCount += toSpawn;
       }
 
-      // Pairwise collision stacking (2 gentle passes for crisp pile)
-      for (let pass = 0; pass < 2; pass += 1) {
-        for (let i = 0; i < particles.length; i += 1) {
-          const a = particles[i];
-          if (frame < a.delayFrames) continue;
-          for (let j = i + 1; j < particles.length; j += 1) {
-            const b = particles[j];
-            if (frame < b.delayFrames) continue;
-            const dx = b.x - a.x;
-            const dy = b.y - a.y;
-            const distSq = dx * dx + dy * dy;
-            const minDist = a.r + b.r;
-            if (distSq > 0 && distSq < minDist * minDist) {
-              const dist = Math.sqrt(distSq);
-              const nx = dx / dist;
-              const ny = dy / dist;
-              const overlap = (minDist - dist) * 0.5;
-              a.x -= nx * overlap;
-              a.y -= ny * overlap;
-              b.x += nx * overlap;
-              b.y += ny * overlap;
+      // Advance active falling particles & bake landed ones onto settledCanvas
+      let i = 0;
+      while (i < activeCount) {
+        let x = px[i] + pvx[i] * dt;
+        const vy = pvy[i] + gravity * dt;
+        const y = py[i] + vy * dt;
 
-              // Clamp floor/walls after push
-              if (a.y + a.r > height) a.y = height - a.r;
-              if (b.y + b.r > height) b.y = height - b.r;
-              if (a.x - a.r < 0) a.x = a.r;
-              if (a.x + a.r > width) a.x = width - a.r;
-              if (b.x - b.r < 0) b.x = b.r;
-              if (b.x + b.r > width) b.x = width - b.r;
+        if (x < radius) {
+          x = radius;
+          pvx[i] = Math.abs(pvx[i]) * 0.5;
+        } else if (x > logicalWidth - radius) {
+          x = logicalWidth - radius;
+          pvx[i] = -Math.abs(pvx[i]) * 0.5;
+        }
 
-              const rvx = b.vx - a.vx;
-              const rvy = b.vy - a.vy;
-              const velAlongNormal = rvx * nx + rvy * ny;
-              if (velAlongNormal < 0) {
-                const imp = velAlongNormal * 0.55;
-                a.vx += imp * nx * 0.7;
-                a.vy += imp * ny * 0.7;
-                b.vx -= imp * nx * 0.7;
-                b.vy -= imp * ny * 0.7;
-              }
+        const col = Math.max(0, Math.min(cols - 1, Math.round(x)));
+        const floorY = logicalHeight - heightMap[col] - radius;
+
+        if (y >= floorY) {
+          settleAt(x, pshade[i]);
+          // O(1) swap-remove with last active particle
+          const last = activeCount - 1;
+          if (i !== last) {
+            px[i] = px[last];
+            py[i] = py[last];
+            pvx[i] = pvx[last];
+            pvy[i] = pvy[last];
+            pshade[i] = pshade[last];
+          }
+          activeCount -= 1;
+        } else {
+          px[i] = x;
+          py[i] = y;
+          pvy[i] = vy;
+          i += 1;
+        }
+      }
+
+      // Render: 1 blit of settledCanvas + 4 batched shade fills for active falling particles
+      ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+      ctx.drawImage(settledCanvas, 0, 0, logicalWidth, logicalHeight);
+
+      if (activeCount > 0) {
+        for (let shadeIdx = 0; shadeIdx < 4; shadeIdx += 1) {
+          ctx.fillStyle = COCONUT_SHADES[shadeIdx];
+          ctx.beginPath();
+          for (let j = 0; j < activeCount; j += 1) {
+            if (pshade[j] === shadeIdx) {
+              const x = px[j];
+              const y = py[j];
+              ctx.moveTo(x + radius, y);
+              ctx.arc(x, y, radius, 0, twoPi);
             }
           }
+          ctx.fill();
         }
       }
 
-      render();
+      // Emit exact spawned count throttled to ~30fps + guaranteed final emission
+      if (spawnedCount === safeUnits || now - lastEmitTime >= 32) {
+        lastEmitTime = now;
+        onCountUpdateRef.current?.(spawnedCount);
+      }
 
-      const allStarted = frame > 62;
-      if (!allStarted || (totalKinetic > 4.5 && frame < maxFrames)) {
+      if (spawnedCount < safeUnits || activeCount > 0) {
         rafId = window.requestAnimationFrame(step);
+      } else {
+        onCountUpdateRef.current?.(safeUnits);
+        rafId = null;
       }
     };
 
@@ -211,19 +266,19 @@ export default function CoconutDropCanvas({ totalUnits = 0, replayKey = 0 }) {
     return () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [visualCount, replayKey]);
+  }, [safeUnits, effectiveRate, replayKey]);
 
-  if (visualCount === 0) return null;
+  if (safeUnits === 0) return null;
 
   return (
-    <div className="w-full space-y-1.5">
+    <div className="w-full">
       <canvas
         ref={canvasRef}
-        className="w-full h-[156px] rounded-2xl bg-white/5 border border-white/10 block"
-        aria-label={`ภาพจำลองมะพร้าว ${visualCount} ลูก`}
+        className="w-full h-[168px] rounded-2xl bg-white/5 border border-white/10 block"
+        aria-label={`ภาพจำลองมะพร้าวจริง ${safeUnits.toLocaleString('th-TH')} ลูก`}
       />
-      <p className="text-xs text-emerald-200/80 text-center tabular-nums">
-        มะพร้าว 1 ลูกในภาพ = ~{unitsPerVisual.toLocaleString('th-TH')} ลูกจริง
+      <p className="mt-3 text-xs text-emerald-200/85 text-center tabular-nums">
+        จำนวนมะพร้าวจริง 1:1 ครบ {safeUnits.toLocaleString('th-TH')} ลูก (ความเร็ว {rateLabel} ลูก/วินาที)
       </p>
     </div>
   );
