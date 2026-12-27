@@ -1,33 +1,63 @@
 // src/components/CoconutWrappedModal.jsx
 import { useState, useRef, useEffect } from 'react';
+import NumberFlow from '@number-flow/react';
 import { toPng } from 'html-to-image';
 import {
   X,
   ChevronLeft,
   ChevronRight,
   Truck,
+  Scale,
   Building2,
+  Route,
+  Circle,
+  Droplet,
+  Users,
+  Car,
   Trophy,
   CalendarDays,
   Download,
   Check,
   TrendingUp,
+  RotateCcw,
 } from 'lucide-react';
+import CoconutDropCanvas from './CoconutDropCanvas';
+import { getDynamicScalePair } from '../lib/storyAnalytics';
 
 const TOTAL_SLIDES = 4;
+
+const SCALE_ICONS = {
+  truck: Truck,
+  scale: Scale,
+  building: Building2,
+  route: Route,
+  circle: Circle,
+  droplet: Droplet,
+  users: Users,
+  car: Car,
+};
 
 function formatInt(num) {
   return Math.round(num || 0).toLocaleString('th-TH');
 }
 
-export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
+function formatScaleValue(item) {
+  return item.value.toLocaleString('th-TH', {
+    minimumFractionDigits: item.decimals,
+    maximumFractionDigits: item.decimals,
+  });
+}
+
+export default function CoconutWrappedModal({ isOpen, onClose, storyData, scalePair }) {
   const [slide, setSlide] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const [dropReplayKey, setDropReplayKey] = useState(0);
   const [exportState, setExportState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const touchStartXRef = useRef(null);
   const cardRef = useRef(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) return undefined;
     const handleKey = (e) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight') setSlide((s) => Math.min(TOTAL_SLIDES - 1, s + 1));
@@ -36,6 +66,12 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const timer = window.setTimeout(() => setRevealed(true), 120);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, slide, dropReplayKey]);
 
   if (!isOpen || !storyData) return null;
 
@@ -47,13 +83,28 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
     avgUnitsPerDay,
     bestDay,
     bestMonth,
-    tangibleScale,
   } = storyData;
+
+  const activeScalePair =
+    Array.isArray(scalePair) && scalePair.length === 2
+      ? scalePair
+      : getDynamicScalePair(totalUnits, 0);
+
+  const goToSlide = (nextSlide) => {
+    setRevealed(false);
+    setSlide(nextSlide);
+  };
 
   const handleClose = () => {
     setSlide(0);
+    setRevealed(false);
     setExportState('idle');
     onClose();
+  };
+
+  const handleReplay = () => {
+    setRevealed(false);
+    setDropReplayKey((k) => k + 1);
   };
 
   const handleTouchStart = (e) => {
@@ -66,9 +117,9 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
     const deltaX = endX - touchStartXRef.current;
     touchStartXRef.current = null;
     if (deltaX < -50 && slide < TOTAL_SLIDES - 1) {
-      setSlide((s) => s + 1);
+      goToSlide(slide + 1);
     } else if (deltaX > 50 && slide > 0) {
-      setSlide((s) => s - 1);
+      goToSlide(slide - 1);
     }
   };
 
@@ -79,7 +130,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
       const dataUrl = await toPng(cardRef.current, {
         pixelRatio: 2,
         cacheBust: true,
-        backgroundColor: '#064e3b',
+        backgroundColor: '#0B291C',
       });
       const link = document.createElement('a');
       link.download = `coconut-wrapped-${buddhistYear}.png`;
@@ -94,7 +145,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-emerald-950/95 text-white flex flex-col justify-between p-4 sm:p-6"
+      className="fixed inset-0 z-[100] bg-[#0B291C] text-white flex flex-col justify-between p-4 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={`สรุปผลงานปี ${buddhistYear}`}
@@ -107,7 +158,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
           {Array.from({ length: TOTAL_SLIDES }).map((_, idx) => (
             <div
               key={idx}
-              className="h-1.5 rounded-full bg-white/20 overflow-hidden"
+              className="h-1.5 rounded-full bg-white/15 overflow-hidden"
             >
               <div
                 className={`h-full rounded-full transition-all duration-300 ${
@@ -134,42 +185,62 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
       </div>
 
       {/* Slide Content */}
-      <div className="flex-1 flex items-center justify-center max-w-md w-full mx-auto py-4 overflow-y-auto">
+      <div className="flex-1 flex items-center justify-center max-w-md w-full mx-auto py-3 overflow-y-auto">
         {slide === 0 && (
-          <div className="w-full space-y-6 text-center">
-            <div className="space-y-2">
-              <p className="text-base text-emerald-200 font-medium">
+          <div className="w-full space-y-4 text-center">
+            <div className="space-y-1">
+              <p className="text-sm sm:text-base text-emerald-200 font-medium">
                 ยอดขายมะพร้าวตลอดปี {buddhistYear}
               </p>
-              <h2 className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-white">
-                {formatInt(totalUnits)} ลูก
-              </h2>
+              <div className="text-4xl sm:text-5xl font-bold tracking-tight tabular-nums text-white">
+                <NumberFlow
+                  value={revealed ? Math.round(totalUnits) : 0}
+                  locales="th-TH"
+                  format={{ maximumFractionDigits: 0 }}
+                  suffix=" ลูก"
+                />
+              </div>
             </div>
 
-            <div className="space-y-3 text-left">
-              <div className="bg-white/10 border border-white/15 rounded-2xl p-4 flex items-start gap-3">
-                <Truck size={24} className="text-emerald-300 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  <p className="text-base font-semibold text-white tabular-nums">
-                    น้ำหนักรวม ~{tangibleScale.totalTons.toLocaleString('th-TH')} ตัน
-                  </p>
-                  <p className="text-sm text-emerald-100 tabular-nums">
-                    เทียบเท่ารถกระบะบรรทุกเต็มคัน {formatInt(tangibleScale.pickupTrucks)} คัน
-                  </p>
-                </div>
-              </div>
+            <div className="space-y-2">
+              <CoconutDropCanvas totalUnits={totalUnits} replayKey={dropReplayKey} />
+              <button
+                type="button"
+                onClick={handleReplay}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-200 hover:text-white px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 transition-colors cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>ดูหล่นซ้ำ</span>
+              </button>
+            </div>
 
-              <div className="bg-white/10 border border-white/15 rounded-2xl p-4 flex items-start gap-3">
-                <Building2 size={24} className="text-emerald-300 shrink-0 mt-0.5" />
-                <div className="space-y-0.5">
-                  <p className="text-base font-semibold text-white tabular-nums">
-                    เรียงซ้อนกันสูง {tangibleScale.heightKm.toLocaleString('th-TH')} กม.
-                  </p>
-                  <p className="text-sm text-emerald-100 tabular-nums">
-                    สูงกว่าตึกใบหยก 2 ถึง {tangibleScale.baiyokeMultiples.toLocaleString('th-TH')} เท่า
-                  </p>
-                </div>
-              </div>
+            <div className="grid grid-cols-1 gap-2 text-left">
+              {activeScalePair.map((item) => {
+                const IconComp = SCALE_ICONS[item.icon] || Truck;
+                return (
+                  <div
+                    key={item.id}
+                    className="bg-white/8 border border-white/12 rounded-2xl px-4 py-3 flex items-center gap-3"
+                  >
+                    <IconComp size={20} className="text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-sm sm:text-base font-semibold text-white tabular-nums">
+                        {item.label}{' '}
+                        <NumberFlow
+                          value={revealed ? item.value : 0}
+                          locales="th-TH"
+                          format={{
+                            minimumFractionDigits: item.decimals,
+                            maximumFractionDigits: item.decimals,
+                          }}
+                        />{' '}
+                        {item.unit}
+                      </p>
+                      <p className="text-xs text-emerald-200/80 tabular-nums">{item.detail}</p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -177,13 +248,13 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
         {slide === 1 && (
           <div className="w-full space-y-5">
             <h2 className="text-2xl sm:text-3xl font-bold text-center text-white">
-              สถิติวันและเดือนที่ขายดีที่สุด
+              สถิติวันและเดือนที่ขายมากสุด
             </h2>
 
             <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-2">
               <div className="flex items-center gap-2 text-emerald-300 text-sm font-semibold">
                 <Trophy size={18} />
-                <span>วันขายดีที่สุด</span>
+                <span>วันขายมากสุด</span>
               </div>
               {bestDay ? (
                 <>
@@ -191,7 +262,18 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
                     {bestDay.dateLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้ {formatInt(bestDay.units)} ลูก | กำไร ฿{formatInt(bestDay.profit)}
+                    ขายได้{' '}
+                    <NumberFlow
+                      value={revealed ? Math.round(bestDay.units) : 0}
+                      locales="th-TH"
+                      format={{ maximumFractionDigits: 0 }}
+                    />{' '}
+                    ลูก | กำไร{' '}
+                    <NumberFlow
+                      value={revealed ? Math.round(bestDay.profit) : 0}
+                      locales="th-TH"
+                      format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
+                    />
                   </p>
                 </>
               ) : (
@@ -202,7 +284,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
             <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-2">
               <div className="flex items-center gap-2 text-emerald-300 text-sm font-semibold">
                 <CalendarDays size={18} />
-                <span>เดือนขายดีที่สุด</span>
+                <span>เดือนขายมากสุด</span>
               </div>
               {bestMonth ? (
                 <>
@@ -210,7 +292,18 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
                     {bestMonth.monthLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้ {formatInt(bestMonth.units)} ลูก | กำไร ฿{formatInt(bestMonth.profit)}
+                    ขายได้{' '}
+                    <NumberFlow
+                      value={revealed ? Math.round(bestMonth.units) : 0}
+                      locales="th-TH"
+                      format={{ maximumFractionDigits: 0 }}
+                    />{' '}
+                    ลูก | กำไร{' '}
+                    <NumberFlow
+                      value={revealed ? Math.round(bestMonth.profit) : 0}
+                      locales="th-TH"
+                      format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
+                    />
                   </p>
                 </>
               ) : (
@@ -228,11 +321,22 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
 
             <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-1.5">
               <p className="text-sm text-emerald-200 font-medium">จำนวนวันที่เปิดขาย</p>
-              <p className="text-4xl font-bold text-white tabular-nums">
-                {formatInt(activeDays)} วัน
-              </p>
+              <div className="text-4xl font-bold text-white tabular-nums">
+                <NumberFlow
+                  value={revealed ? Math.round(activeDays) : 0}
+                  locales="th-TH"
+                  format={{ maximumFractionDigits: 0 }}
+                  suffix=" วัน"
+                />
+              </div>
               <p className="text-base text-emerald-100 tabular-nums">
-                เฉลี่ยวันละ {formatInt(avgUnitsPerDay)} ลูก
+                เฉลี่ยวันละ{' '}
+                <NumberFlow
+                  value={revealed ? Math.round(avgUnitsPerDay) : 0}
+                  locales="th-TH"
+                  format={{ maximumFractionDigits: 0 }}
+                />{' '}
+                ลูก
               </p>
             </div>
 
@@ -241,9 +345,13 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
                 <TrendingUp size={16} />
                 <span>กำไรสุทธิทั้งปี</span>
               </div>
-              <p className="text-4xl font-bold text-emerald-300 tabular-nums">
-                ฿{formatInt(totalProfit)}
-              </p>
+              <div className="text-4xl font-bold text-emerald-300 tabular-nums">
+                <NumberFlow
+                  value={revealed ? Math.round(totalProfit) : 0}
+                  locales="th-TH"
+                  format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -254,48 +362,52 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
             <div
               ref={cardRef}
               style={{
-                background: 'linear-gradient(160deg, #065f46 0%, #064e3b 60%, #022c22 100%)',
+                background: 'linear-gradient(160deg, #14532d 0%, #0b291c 65%, #061b12 100%)',
                 color: '#ffffff',
                 borderRadius: '20px',
                 padding: '24px',
                 border: '1px solid rgba(167, 243, 208, 0.25)',
-                fontFamily: 'system-ui, -apple-system, sans-serif',
+                fontFamily: '"IBM Plex Sans Thai", system-ui, -apple-system, sans-serif',
               }}
             >
-              <div style={{ fontSize: '13px', color: '#a7f3d0', fontWeight: 600, marginBottom: '6px' }}>
+              <div style={{ fontSize: '13px', color: '#a7f3d0', fontWeight: 600, marginBottom: '4px' }}>
                 สรุปผลงานยอดขายมะพร้าว
               </div>
-              <div style={{ fontSize: '26px', fontWeight: 800, marginBottom: '18px', color: '#ffffff' }}>
+              <div style={{ fontSize: '26px', fontWeight: 700, marginBottom: '16px', color: '#ffffff' }}>
                 ประจำปี {buddhistYear}
               </div>
 
               <div
                 style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                  backgroundColor: 'rgba(255, 255, 255, 0.09)',
                   borderRadius: '14px',
                   padding: '14px 16px',
-                  marginBottom: '12px',
+                  marginBottom: '10px',
                 }}
               >
                 <div style={{ fontSize: '13px', color: '#d1fae5' }}>ขายได้ทั้งหมด</div>
-                <div style={{ fontSize: '30px', fontWeight: 800, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
+                <div style={{ fontSize: '30px', fontWeight: 700, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
                   {formatInt(totalUnits)} ลูก
                 </div>
-                <div style={{ fontSize: '13px', color: '#a7f3d0', marginTop: '2px' }}>
-                  เทียบเท่ารถกระบะบรรทุกเต็มคัน {formatInt(tangibleScale.pickupTrucks)} คัน
+                <div style={{ fontSize: '12px', color: '#a7f3d0', marginTop: '4px', lineHeight: 1.5 }}>
+                  {activeScalePair.map((item) => (
+                    <div key={item.id}>
+                      {item.label}: {formatScaleValue(item)} {item.unit}
+                    </div>
+                  ))}
                 </div>
               </div>
 
               <div
                 style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.1)',
+                  backgroundColor: 'rgba(255, 255, 255, 0.09)',
                   borderRadius: '14px',
                   padding: '14px 16px',
-                  marginBottom: '12px',
+                  marginBottom: '10px',
                 }}
               >
                 <div style={{ fontSize: '13px', color: '#d1fae5' }}>กำไรสุทธิทั้งปี</div>
-                <div style={{ fontSize: '28px', fontWeight: 800, color: '#6ee7b7', fontVariantNumeric: 'tabular-nums' }}>
+                <div style={{ fontSize: '28px', fontWeight: 700, color: '#86efac', fontVariantNumeric: 'tabular-nums' }}>
                   ฿{formatInt(totalProfit)}
                 </div>
               </div>
@@ -303,12 +415,12 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div
                   style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.07)',
                     borderRadius: '12px',
                     padding: '12px',
                   }}
                 >
-                  <div style={{ fontSize: '12px', color: '#a7f3d0' }}>วันขายดีที่สุด</div>
+                  <div style={{ fontSize: '12px', color: '#a7f3d0' }}>วันขายมากสุด</div>
                   <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '2px', color: '#ffffff' }}>
                     {bestDay ? bestDay.dateLabel : '-'}
                   </div>
@@ -318,12 +430,12 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
                 </div>
                 <div
                   style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    backgroundColor: 'rgba(255, 255, 255, 0.07)',
                     borderRadius: '12px',
                     padding: '12px',
                   }}
                 >
-                  <div style={{ fontSize: '12px', color: '#a7f3d0' }}>เดือนขายดีที่สุด</div>
+                  <div style={{ fontSize: '12px', color: '#a7f3d0' }}>เดือนขายมากสุด</div>
                   <div style={{ fontSize: '15px', fontWeight: 700, marginTop: '2px', color: '#ffffff' }}>
                     {bestMonth ? bestMonth.monthLabel : '-'}
                   </div>
@@ -338,7 +450,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
               type="button"
               onClick={handleDownloadPng}
               disabled={exportState === 'saving'}
-              className="w-full min-h-[50px] rounded-xl bg-emerald-400 hover:bg-emerald-300 text-emerald-950 font-bold text-base flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full min-h-[50px] rounded-xl bg-white text-[#0B291C] hover:bg-stone-100 font-semibold text-base flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
             >
               {exportState === 'saved' ? (
                 <>
@@ -368,7 +480,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
       <div className="max-w-md w-full mx-auto flex items-center gap-3">
         <button
           type="button"
-          onClick={() => setSlide((s) => Math.max(0, s - 1))}
+          onClick={() => goToSlide(Math.max(0, slide - 1))}
           disabled={slide === 0}
           className="flex-1 min-h-[48px] rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-30 text-white font-semibold text-base flex items-center justify-center gap-1 transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
@@ -379,8 +491,8 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData }) {
         {slide < TOTAL_SLIDES - 1 ? (
           <button
             type="button"
-            onClick={() => setSlide((s) => Math.min(TOTAL_SLIDES - 1, s + 1))}
-            className="flex-1 min-h-[48px] rounded-xl bg-white text-emerald-950 hover:bg-emerald-50 font-semibold text-base flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            onClick={() => goToSlide(Math.min(TOTAL_SLIDES - 1, slide + 1))}
+            className="flex-1 min-h-[48px] rounded-xl bg-white text-[#0B291C] hover:bg-stone-100 font-semibold text-base flex items-center justify-center gap-1 transition-colors cursor-pointer"
           >
             <span>ถัดไป</span>
             <ChevronRight size={20} />

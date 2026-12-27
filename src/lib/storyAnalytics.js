@@ -21,8 +21,15 @@ const UNIT_MILESTONES = [5000, 10000, 20000, 25000, 30000, 35000, 40000, 50000];
 
 const KG_PER_COCONUT = 1.2;
 const HEIGHT_M_PER_COCONUT = 0.18;
+const WATER_L_PER_COCONUT = 0.35;
 const BAIYOKE_HEIGHT_M = 304;
+const RAMA8_LENGTH_M = 475;
+const FOOTBALL_LAP_M = 340;
 const PICKUP_CAPACITY_KG = 1000;
+const ELEPHANT_KG = 4500;
+const ECO_CAR_KG = 1000;
+const WATER_TANK_L = 20;
+const RAJAMANGALA_SEATS = 51000;
 
 function toDateKey(input) {
   if (!input) return '';
@@ -40,6 +47,12 @@ function toDateKey(input) {
 
 function round1(val) {
   return Math.round(val * 10) / 10;
+}
+
+function getDayOfYear(date = new Date()) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  const diff = date - start;
+  return Math.floor(diff / (1000 * 60 * 60 * 24));
 }
 
 function aggregateByDay(transactions = []) {
@@ -83,6 +96,104 @@ export function computeTangibleScale(totalUnits = 0) {
 }
 
 /**
+ * Build the full pool of 8 relatable Thai real-world comparisons.
+ */
+export function getAllDynamicScales(totalUnits = 0) {
+  const units = Math.max(0, Number(totalUnits) || 0);
+  const totalKg = units * KG_PER_COCONUT;
+  const totalTons = round1(totalKg / 1000);
+  const totalHeightM = units * HEIGHT_M_PER_COCONUT;
+  const heightKm = round1(totalHeightM / 1000);
+  const totalWaterL = units * WATER_L_PER_COCONUT;
+
+  return [
+    {
+      id: 'pickup_truck',
+      icon: 'truck',
+      label: 'รถกระบะบรรทุกเต็มคัน',
+      value: Math.round(totalKg / PICKUP_CAPACITY_KG),
+      decimals: 0,
+      unit: 'คัน',
+      detail: `น้ำหนักรวม ~${totalTons.toLocaleString('th-TH')} ตัน`,
+    },
+    {
+      id: 'asian_elephant',
+      icon: 'scale',
+      label: 'ช้างเอเชียโตเต็มวัย',
+      value: round1(totalKg / ELEPHANT_KG),
+      decimals: 1,
+      unit: 'เชือก',
+      detail: `น้ำหนักรวม ~${totalTons.toLocaleString('th-TH')} ตัน`,
+    },
+    {
+      id: 'baiyoke',
+      icon: 'building',
+      label: 'ความสูงเทียบตึกใบหยก 2',
+      value: round1(totalHeightM / BAIYOKE_HEIGHT_M),
+      decimals: 1,
+      unit: 'เท่า',
+      detail: `วางซ้อนสูง ${heightKm.toLocaleString('th-TH')} กม.`,
+    },
+    {
+      id: 'rama8',
+      icon: 'route',
+      label: 'ความยาวเทียบสะพานพระราม 8',
+      value: round1(totalHeightM / RAMA8_LENGTH_M),
+      decimals: 1,
+      unit: 'เท่า',
+      detail: `เรียงต่อกันยาว ${heightKm.toLocaleString('th-TH')} กม.`,
+    },
+    {
+      id: 'football_field',
+      icon: 'circle',
+      label: 'รอบสนามฟุตบอลมาตรฐาน',
+      value: round1(totalHeightM / FOOTBALL_LAP_M),
+      decimals: 1,
+      unit: 'รอบ',
+      detail: `ระยะเรียงต่อกัน ${heightKm.toLocaleString('th-TH')} กม.`,
+    },
+    {
+      id: 'water_tanks',
+      icon: 'droplet',
+      label: 'น้ำมะพร้าวรวม (ถัง 20 ลิตร)',
+      value: Math.round(totalWaterL / WATER_TANK_L),
+      decimals: 0,
+      unit: 'ถัง',
+      detail: `ปริมาณน้ำมะพร้าว ~${Math.round(totalWaterL).toLocaleString('th-TH')} ลิตร`,
+    },
+    {
+      id: 'rajamangala',
+      icon: 'users',
+      label: 'ความจุสนามราชมังคลาฯ',
+      value: round1((units / RAJAMANGALA_SEATS) * 100),
+      decimals: 1,
+      unit: '%',
+      detail: 'เทียบจาก 51,000 ที่นั่ง',
+    },
+    {
+      id: 'eco_car',
+      icon: 'car',
+      label: 'น้ำหนักเทียบรถเก๋งอีโคคาร์',
+      value: Math.round(totalKg / ECO_CAR_KG),
+      decimals: 0,
+      unit: 'คัน',
+      detail: `น้ำหนักรวม ~${totalTons.toLocaleString('th-TH')} ตัน`,
+    },
+  ];
+}
+
+/**
+ * Pick a fresh pair of 2 distinct comparisons seeded by day-of-year + user offset.
+ */
+export function getDynamicScalePair(totalUnits = 0, offset = 0, referenceDate = new Date()) {
+  const pool = getAllDynamicScales(totalUnits);
+  const daySeed = getDayOfYear(referenceDate);
+  const idx1 = ((daySeed + offset * 2) % pool.length + pool.length) % pool.length;
+  const idx2 = (idx1 + 3) % pool.length;
+  return [pool[idx1], pool[idx2]];
+}
+
+/**
  * 2. Compare today (or latest transaction date) against the same day last year (+-2 days fallback).
  */
 export function computeOnThisDay(transactions = [], referenceDate = new Date()) {
@@ -90,7 +201,8 @@ export function computeOnThisDay(transactions = [], referenceDate = new Date()) 
   if (dailyMap.size === 0) return null;
 
   const todayKey = toDateKey(referenceDate);
-  let anchorKey = dailyMap.has(todayKey) ? todayKey : null;
+  const isToday = dailyMap.has(todayKey);
+  let anchorKey = isToday ? todayKey : null;
   if (!anchorKey) {
     const sortedKeys = [...dailyMap.keys()].sort();
     anchorKey = sortedKeys[sortedKeys.length - 1];
@@ -125,6 +237,7 @@ export function computeOnThisDay(transactions = [], referenceDate = new Date()) 
     prevProfit: prevEntry.profit,
     unitsDiff: currentEntry.units - prevEntry.units,
     profitDiff: currentEntry.profit - prevEntry.profit,
+    isToday,
   };
 }
 
@@ -172,6 +285,7 @@ export function computeNearRoundMilestone(totalUnits = 0, totalProfit = 0, avgPr
 
 /**
  * 4. Build summary dataset for the 4-slide Coconut Wrapped modal.
+ * Ranked consistently by highest units sold (tie-break by profit).
  */
 export function buildWrappedStoryData(transactions = [], selectedYear = 'All') {
   const targetYear = resolveHeatmapYear(transactions, selectedYear);
