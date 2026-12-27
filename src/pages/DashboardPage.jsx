@@ -1,11 +1,12 @@
 // src/pages/DashboardPage.jsx
 import { cloneElement, useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
+import NumberFlow from '@number-flow/react';
 import { ActivityCalendar } from 'react-activity-calendar';
 import {
-    LineChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area, LabelList
+    LineChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area
 } from 'recharts';
-import { LayoutDashboard, TrendingUp, Filter, Trophy, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, TrendingUp, Filter, Trophy, CalendarDays, BarChart3 } from 'lucide-react';
 import { buildHeatmapDataset, formatThaiShortDate, resolveHeatmapYear } from '../lib/heatmapAnalytics';
 
 const HEATMAP_THEME = {
@@ -181,8 +182,47 @@ export default function DashboardPage() {
         }));
     }, [monthlyData]);
 
+    // --- Top 5 เดือนขายดีที่สุด (BarList สำหรับปีที่เลือก หรือทุกปี) ---
+    const topMonths = useMemo(() => {
+        const yearFiltered = data.filter((item) => {
+            if (selectedYear === 'All') return true;
+            return new Date(item['วันที่']).getFullYear() === parseInt(selectedYear, 10);
+        });
+        const grouped = {};
+        yearFiltered.forEach((item) => {
+            const date = new Date(item['วันที่']);
+            const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+            const name = date.toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
+            if (!grouped[monthKey]) {
+                grouped[monthKey] = { monthKey, name, totalQty: 0, netProfit: 0 };
+            }
+            const qty = Number(item['จำนวนขายมะพร้าว']) || 0;
+            const cost = qty * (Number(item['ราคาซื้อมะพร้าว']) || 0);
+            const revenue = qty * (Number(item['ราคาขายมะพร้าว']) || 0);
+            grouped[monthKey].totalQty += qty;
+            grouped[monthKey].netProfit += revenue - cost;
+        });
+
+        const sorted = Object.values(grouped)
+            .sort((a, b) => (b.totalQty !== a.totalQty ? b.totalQty - a.totalQty : b.netProfit - a.netProfit))
+            .slice(0, 5);
+        const maxQty = sorted.length > 0 ? sorted[0].totalQty : 0;
+        return sorted.map((m) => ({
+            ...m,
+            widthPct: maxQty > 0 ? Math.max(8, (m.totalQty / maxQty) * 100) : 0,
+        }));
+    }, [data, selectedYear]);
+
     const formatNumber = (num) => (num || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
     const formatDecimal = (num) => (num || 0).toLocaleString('th-TH', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const formatCompactBaht = (num) => {
+        if (!num) return '฿0';
+        const abs = Math.abs(num);
+        const sign = num < 0 ? '-' : '';
+        if (abs >= 1000000) return `${sign}฿${(abs / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+        if (abs >= 1000) return `${sign}฿${(abs / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+        return `${sign}฿${Math.round(abs)}`;
+    };
 
     if (loading) return <div className="p-10 text-center text-gray-500">กำลังโหลด Dashboard...</div>;
 
@@ -214,19 +254,49 @@ export default function DashboardPage() {
             <div className="grid grid-cols-2 gap-3">
                 <div className="bg-white p-4 rounded-xl shadow-sm border border-green-100">
                     <p className="text-xs text-gray-500 mb-1">กำไรสุทธิ</p>
-                    <h3 className="text-lg font-bold text-green-600">฿{formatNumber(summary.totalProfit)}</h3>
+                    <h3 className="text-lg font-bold text-green-600 tabular-nums">
+                        <NumberFlow
+                            value={Math.round(summary.totalProfit)}
+                            locales="th-TH"
+                            format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
+                        />
+                    </h3>
                 </div>
                 <div className="bg-white p-4 rounded-xl shadow-sm border border-blue-100">
                     <p className="text-xs text-gray-500 mb-1">รายได้รวม</p>
-                    <h3 className="text-lg font-bold text-blue-600">฿{formatNumber(summary.totalRevenue)}</h3>
+                    <h3 className="text-lg font-bold text-blue-600 tabular-nums">
+                        <NumberFlow
+                            value={Math.round(summary.totalRevenue)}
+                            locales="th-TH"
+                            format={{ style: 'currency', currency: 'THB', maximumFractionDigits: 0 }}
+                        />
+                    </h3>
                 </div>
                 <div className="bg-white p-4 rounded-xl shadow-sm border border-orange-100">
                     <p className="text-xs text-gray-500 mb-1">ขายได้</p>
-                    <h3 className="text-lg font-bold text-orange-600">{formatNumber(summary.totalQty)} ลูก</h3>
+                    <h3 className="text-lg font-bold text-orange-600 tabular-nums">
+                        <NumberFlow
+                            value={Math.round(summary.totalQty)}
+                            locales="th-TH"
+                            format={{ maximumFractionDigits: 0 }}
+                            suffix=" ลูก"
+                        />
+                    </h3>
                 </div>
                 <div className="bg-white p-4 rounded-xl shadow-sm border border-purple-100">
                     <p className="text-xs text-gray-500 mb-1">กำไรเฉลี่ย/ลูก</p>
-                    <h3 className="text-lg font-bold text-purple-600">฿{formatDecimal(summary.avgProfitPerUnit)}</h3>
+                    <h3 className="text-lg font-bold text-purple-600 tabular-nums">
+                        <NumberFlow
+                            value={summary.avgProfitPerUnit}
+                            locales="th-TH"
+                            format={{
+                                style: 'currency',
+                                currency: 'THB',
+                                minimumFractionDigits: 1,
+                                maximumFractionDigits: 1,
+                            }}
+                        />
+                    </h3>
                 </div>
             </div>
 
@@ -333,6 +403,41 @@ export default function DashboardPage() {
                 )}
             </div>
 
+            {/* --- Tremor-Style Top Months BarList --- */}
+            {topMonths.length > 0 && (
+                <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-sm sm:text-base font-bold text-gray-800 flex items-center gap-2">
+                            <BarChart3 size={18} className="text-green-600 shrink-0" />
+                            <span>อันดับเดือนขายดีที่สุด</span>
+                        </h2>
+                        <span className="text-xs text-gray-500">
+                            {selectedYear === 'All' ? 'ทุกปี' : `ปี ${parseInt(selectedYear, 10) + 543}`}
+                        </span>
+                    </div>
+                    <div className="space-y-2">
+                        {topMonths.map((item) => (
+                            <div
+                                key={item.monthKey}
+                                className="relative flex items-center justify-between gap-2 min-h-[40px] px-3 py-1.5 rounded-lg bg-gray-50/70 overflow-hidden"
+                            >
+                                <div
+                                    className="absolute inset-y-0 left-0 bg-emerald-100/80 rounded-lg transition-all duration-300"
+                                    style={{ width: `${item.widthPct}%` }}
+                                />
+                                <span className="relative z-10 text-sm sm:text-base font-medium text-gray-800">
+                                    {item.name}
+                                </span>
+                                <span className="relative z-10 text-sm sm:text-base font-semibold text-gray-900 tabular-nums shrink-0">
+                                    {formatNumber(item.totalQty)} ลูก{' '}
+                                    <span className="text-green-700 font-medium">(฿{formatNumber(item.netProfit)})</span>
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
             {/* --- กราฟสรุปยอดรายเดือน --- */}
             <div className="bg-white p-4 rounded-xl shadow-md border border-gray-200">
                 <h2 className="text-sm font-bold text-gray-700 mb-3">
@@ -341,11 +446,18 @@ export default function DashboardPage() {
                 </h2>
                 <div className="h-[280px] w-full text-xs min-w-0">
                     <ResponsiveContainer width="100%" height="100%">
-                        <ComposedChart data={monthlyData} margin={{ top: 20, right: 0, left: -10, bottom: 0 }}>
+                        <ComposedChart data={monthlyData} margin={{ top: 16, right: 0, left: 0, bottom: 0 }}>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} />
                             <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                            <YAxis yAxisId="left" orientation="left" stroke="#8884d8" tick={{ fontSize: 10 }} />
-                            <YAxis yAxisId="right" orientation="right" stroke="#ff7300" tick={{ fontSize: 10 }} />
+                            <YAxis
+                                yAxisId="left"
+                                orientation="left"
+                                stroke="#8884d8"
+                                tick={{ fontSize: 10 }}
+                                tickFormatter={formatCompactBaht}
+                                width={52}
+                            />
+                            <YAxis yAxisId="right" orientation="right" stroke="#ff7300" tick={{ fontSize: 10 }} width={36} />
                             <Tooltip
                                 formatter={(value, name) => [
                                     name === 'จำนวน (ลูก)' ? `${formatNumber(value)} ลูก` : `฿${formatNumber(value)}`,
@@ -373,12 +485,22 @@ export default function DashboardPage() {
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                                 <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                                 <YAxis yAxisId="left" orientation="left" tick={{ fontSize: 10 }} unit="%" />
-                                <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10 }} unit="฿" />
-                                <Tooltip />
+                                <YAxis
+                                    yAxisId="right"
+                                    orientation="right"
+                                    tick={{ fontSize: 10 }}
+                                    tickFormatter={(v) => `฿${v}`}
+                                    width={42}
+                                />
+                                <Tooltip
+                                    formatter={(value, name) => [
+                                        name === 'Margin %' ? `${value}%` : `฿${value}`,
+                                        name
+                                    ]}
+                                    labelStyle={{ color: '#111827', fontWeight: 600 }}
+                                />
                                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                                <Bar yAxisId="left" dataKey="margin" name="Margin %" fill="#8b5cf6" radius={[4, 4, 0, 0]} barSize={8}>
-                                    <LabelList dataKey="margin" position="top" fontSize={9} fill="#8b5cf6" formatter={(v) => `${v}%`} />
-                                </Bar>
+                                <Bar yAxisId="left" dataKey="margin" name="Margin %" fill="#8b5cf6" radius={[4, 4, 0, 0]} barSize={10} />
                                 <Line yAxisId="right" type="monotone" dataKey="avgProfitPerUnit" name="กำไร/ลูก (฿)" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />
                             </ComposedChart>
                         </ResponsiveContainer>
@@ -391,14 +513,24 @@ export default function DashboardPage() {
                 <h2 className="text-sm font-bold text-gray-700 mb-3">แนวโน้มราคาซื้อ-ขาย</h2>
                 <div className="h-[250px] w-full text-xs min-w-0">
                     <ResponsiveContainer>
-                        <LineChart data={lineChartData} margin={{ top: 10, right: 5, left: -10, bottom: 0 }}>
+                        <LineChart data={lineChartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                            <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                            <YAxis domain={['auto', 'auto']} tick={{ fontSize: 10 }} />
+                            <XAxis
+                                dataKey="date"
+                                tick={{ fontSize: 10 }}
+                                minTickGap={45}
+                                interval="preserveStartEnd"
+                            />
+                            <YAxis
+                                domain={['auto', 'auto']}
+                                tick={{ fontSize: 10 }}
+                                tickFormatter={(v) => `฿${v}`}
+                                width={44}
+                            />
                             <Tooltip labelFormatter={(label, payload) => payload[0]?.payload.fullDate || label} />
                             <Legend wrapperStyle={{ fontSize: 11 }} />
-                            <Line type="monotone" dataKey="sellPrice" name="ราคาขาย" stroke="#16a34a" strokeWidth={1} dot={{ r: 0 }} />
-                            <Line type="monotone" dataKey="buyPrice" name="ราคาซื้อ" stroke="#ef4444" strokeWidth={1} dot={{ r: 0 }} />
+                            <Line type="monotone" dataKey="sellPrice" name="ราคาขาย" stroke="#16a34a" strokeWidth={1.5} dot={{ r: 0 }} />
+                            <Line type="monotone" dataKey="buyPrice" name="ราคาซื้อ" stroke="#ef4444" strokeWidth={1.5} dot={{ r: 0 }} />
                         </LineChart>
                     </ResponsiveContainer>
                 </div>

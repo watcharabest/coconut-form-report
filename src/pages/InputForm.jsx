@@ -1,7 +1,7 @@
 // src/pages/InputForm.jsx
 import { useState } from 'react';
 import axios from 'axios';
-import { Save, Sparkles } from 'lucide-react';
+import { Save, Sparkles, AlertTriangle } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 export default function InputForm() {
@@ -31,9 +31,12 @@ export default function InputForm() {
   const estimatedProfit = isFormCalculable ? estimatedRevenue - estimatedCost : 0;
   const estimatedProfitPerUnit = isFormCalculable ? (estimatedProfit / qtyNum) : 0;
   const estimatedMargin = isFormCalculable && estimatedRevenue > 0 ? (estimatedProfit / estimatedRevenue) * 100 : 0;
+  const isLoss = isFormCalculable && estimatedProfit < 0;
 
   let cheerMessage = 'ช่วยขับเคลื่อนผลประกอบการให้เติบโตต่อเนื่อง';
-  if (estimatedProfitPerUnit >= 5) {
+  if (isLoss) {
+    cheerMessage = 'ต้นทุนสูงกว่าราคาขาย กรุณาตรวจสอบราคาอีกครั้ง';
+  } else if (estimatedProfitPerUnit >= 5) {
     cheerMessage = 'อัตรากำไรต่อหน่วยอยู่ในเกณฑ์ยอดเยี่ยม คุ้มค่าการส่งมอบ';
   } else if (qtyNum >= 500) {
     cheerMessage = 'ปริมาณส่งมอบรอบนี้สูง ช่วยเพิ่มการหมุนเวียนผลผลิต';
@@ -169,23 +172,50 @@ export default function InputForm() {
 
         {/* การ์ดคำนวณกำไรสดขณะกรอก */}
         {isFormCalculable && (
-          <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-white p-4 rounded-xl border border-emerald-200 shadow-xs">
+          <div
+            className={`p-4 rounded-xl border shadow-xs ${
+              isLoss
+                ? 'bg-rose-50 border-rose-200'
+                : 'bg-gradient-to-r from-emerald-50 via-teal-50 to-white border-emerald-200'
+            }`}
+          >
             <div className="flex items-center justify-between mb-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-                <Sparkles size={14} className="text-emerald-600" />
-                คาดการณ์ผลตอบแทนรายการนี้
+              <span
+                className={`flex items-center gap-1.5 text-xs font-semibold ${
+                  isLoss ? 'text-rose-700' : 'text-emerald-800'
+                }`}
+              >
+                {isLoss ? (
+                  <AlertTriangle size={14} className="text-rose-600 shrink-0" />
+                ) : (
+                  <Sparkles size={14} className="text-emerald-600 shrink-0" />
+                )}
+                {isLoss ? 'คาดการณ์ขาดทุนรายการนี้' : 'คาดการณ์ผลตอบแทนรายการนี้'}
               </span>
-              <span className={`text-base font-bold ${estimatedProfit >= 0 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                {estimatedProfit >= 0 ? '+' : ''}฿{estimatedProfit.toLocaleString('th-TH', { maximumFractionDigits: 0 })}
+              <span
+                className={`text-base font-bold tabular-nums ${
+                  isLoss ? 'text-rose-600' : 'text-emerald-600'
+                }`}
+              >
+                {isLoss ? '-' : '+'}฿
+                {Math.abs(estimatedProfit).toLocaleString('th-TH', { maximumFractionDigits: 0 })}
               </span>
             </div>
 
-            <div className="flex items-center justify-between text-xs text-gray-600 pt-2 border-t border-emerald-100">
+            <div
+              className={`flex items-center justify-between text-xs pt-2 border-t tabular-nums ${
+                isLoss
+                  ? 'text-rose-700 border-rose-200/70'
+                  : 'text-gray-600 border-emerald-100'
+              }`}
+            >
               <span>กำไรเฉลี่ย: ฿{estimatedProfitPerUnit.toFixed(1)} / ลูก</span>
-              <span className="font-semibold text-emerald-700">Margin {estimatedMargin.toFixed(1)}%</span>
+              <span className={`font-semibold ${isLoss ? 'text-rose-700' : 'text-emerald-700'}`}>
+                Margin {estimatedMargin.toFixed(1)}%
+              </span>
             </div>
 
-            <p className="text-xs text-emerald-700 mt-2 font-medium">
+            <p className={`text-xs mt-2 font-medium ${isLoss ? 'text-rose-700' : 'text-emerald-700'}`}>
               {cheerMessage}
             </p>
           </div>
