@@ -1,24 +1,34 @@
 // src/pages/DashboardPage.jsx
-import { useState, useEffect, useMemo } from 'react';
+import { cloneElement, useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
+import { ActivityCalendar } from 'react-activity-calendar';
 import {
     LineChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area, LabelList
 } from 'recharts';
-import { LayoutDashboard, TrendingUp, TrendingDown, DollarSign, Package, Filter, Trophy, AlertTriangle, Sparkles, Target, CheckCircle2, Award, ShieldCheck, Lock, Unlock } from 'lucide-react';
-import { calculateMonthlyTiers, setMonthlyDifficulty } from '../lib/milestoneAnalytics';
+import { LayoutDashboard, TrendingUp, Filter, Trophy, CalendarDays } from 'lucide-react';
+import { buildHeatmapDataset, formatThaiShortDate, resolveHeatmapYear } from '../lib/heatmapAnalytics';
+
+const HEATMAP_THEME = {
+    light: ['#f3f4f6', '#dcfce7', '#86efac', '#22c55e', '#15803d'],
+};
+
+const CALENDAR_LABELS = {
+    months: ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'],
+    weekdays: ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'],
+    legend: {
+        less: 'น้อย',
+        more: 'ขายดีมาก',
+    },
+};
 
 export default function DashboardPage() {
     const [data, setData] = useState([]);
     const [loading, setLoading] = useState(true);
     const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear().toString());
     const [selectedMonth, setSelectedMonth] = useState('All');
-    const [difficultyTick, setDifficultyTick] = useState(0);
-
-    useEffect(() => {
-        const handleDifficultyChange = () => setDifficultyTick(t => t + 1);
-        window.addEventListener('coconut_difficulty_changed', handleDifficultyChange);
-        return () => window.removeEventListener('coconut_difficulty_changed', handleDifficultyChange);
-    }, []);
+    const [heatmapMetric, setHeatmapMetric] = useState('units');
+    const [selectedHeatmapDate, setSelectedHeatmapDate] = useState(null);
+    const heatmapScrollRef = useRef(null);
 
     const thaiMonths = [
         { id: 1, name: 'มกราคม' }, { id: 2, name: 'กุมภาพันธ์' }, { id: 3, name: 'มีนาคม' },
@@ -41,12 +51,6 @@ export default function DashboardPage() {
         };
         fetchData();
     }, []);
-
-    const formatK = (num) => {
-        if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-        if (num >= 1000) return `${(num / 1000).toFixed(1)}k`;
-        return num;
-    };
 
     const availableYears = useMemo(() => {
         const currentYearNum = new Date().getFullYear();
@@ -109,62 +113,39 @@ export default function DashboardPage() {
         return { totalRevenue, totalProfit, totalQty, avgProfitPerUnit, marginPct };
     }, [filteredData]);
 
-    // --- คำนวณ 3 ระดับเป้าหมายเชิงสถิติ (Data-Driven 3-Tiers) ---
-    const tierData = useMemo(() => {
-        return calculateMonthlyTiers(data, selectedYear, selectedMonth);
-    }, [data, selectedYear, selectedMonth, difficultyTick]);
+    // --- GitHub-Style Sales Heatmap ---
+    const heatmapYear = useMemo(() => resolveHeatmapYear(data, selectedYear), [data, selectedYear]);
 
-    // --- สรุปภาพรวมเชิงบวก & ไฮไลต์ผลงาน ---
-    const positiveInsight = useMemo(() => {
-        const { totalQty, totalProfit, marginPct, avgProfitPerUnit } = summary;
-        const { periodLabel } = tierData;
+    const heatmapData = useMemo(
+        () => buildHeatmapDataset(data, selectedYear, heatmapMetric),
+        [data, selectedYear, heatmapMetric]
+    );
 
-        if (totalQty === 0) {
-            return {
-                title: 'พร้อมเริ่มต้นบันทึกผลประกอบการ',
-                subtitle: `เริ่มต้นบันทึกรายการขาย${periodLabel} เพื่อติดตามการเติบโตของธุรกิจ`,
-                badges: [],
-                totalQty: 0,
-            };
-        }
+    const heatmapMap = useMemo(() => {
+        const map = new Map();
+        heatmapData.forEach((entry) => map.set(entry.date, entry));
+        return map;
+    }, [heatmapData]);
 
-        // ข้อความไฮไลต์เชิงบวกตามผลงานที่โดดเด่น
-        let title = 'การดำเนินงานมีความก้าวหน้าที่มั่นคง';
-        let subtitle = `ยอดขายและผลประกอบการ${periodLabel} ขับเคลื่อนธุรกิจไปข้างหน้าอย่างต่อเนื่อง`;
+    const latestActiveDate = useMemo(() => {
+        for (let i = heatmapData.length - 1; i >= 0; i -= 1) {
+            if (heatmapData[i].units > 0) return heatmapData[i].date;
+        }
+        return heatmapData[heatmapData.length - 1]?.date || null;
+    }, [heatmapData]);
 
-        if (marginPct >= 35) {
-            title = 'ประสิทธิภาพการบริหารต้นทุนยอดเยี่ยม';
-            subtitle = `ทำกำไรเฉลี่ยได้ถึง ฿${avgProfitPerUnit.toFixed(1)} ต่อลูก คิดเป็นอัตรากำไร ${marginPct.toFixed(1)}%`;
-        } else if (totalQty >= 2000) {
-            title = 'ยอดกระจายผลผลิตคึกคักอย่างโดดเด่น';
-            subtitle = `ส่งมอบผลผลิตไปแล้วถึง ${totalQty.toLocaleString('th-TH')} ลูก สร้างการหมุนเวียนต่อเนื่อง`;
-        } else if (totalProfit > 0) {
-            title = 'สร้างผลกำไรสุทธิได้อย่างต่อเนื่อง';
-            subtitle = `สะสมกำไรสุทธิในรอบนี้รวม ฿${totalProfit.toLocaleString('th-TH')} จากความมุ่งมั่นในทุกขั้นตอน`;
-        }
+    const inspectedDate =
+        selectedHeatmapDate && heatmapMap.has(selectedHeatmapDate)
+            ? selectedHeatmapDate
+            : latestActiveDate;
+    const inspectedEntry = inspectedDate ? heatmapMap.get(inspectedDate) : null;
 
-        // เหรียญความสำเร็จเชิงบวก (แสดงเฉพาะเมื่อผ่านเกณฑ์ ไม่มีการติดลบ)
-        const badges = [];
-        if (marginPct >= 30) {
-            badges.push({ id: 'margin', label: 'บริหารกำไรดีเยี่ยม', desc: `Margin ${marginPct.toFixed(1)}%` });
+    useEffect(() => {
+        const el = heatmapScrollRef.current;
+        if (el) {
+            el.scrollLeft = el.scrollWidth;
         }
-        if (totalQty >= (selectedMonth !== 'All' ? 300 : 1000)) {
-            badges.push({ id: 'volume', label: 'ผลผลิตทะลุเป้า', desc: `${totalQty.toLocaleString('th-TH')} ลูก` });
-        }
-        if (totalProfit > 0) {
-            badges.push({ id: 'profit', label: 'ผลประกอบการเป็นบวก', desc: 'กำไรสุทธิเติบโต' });
-        }
-        if (avgProfitPerUnit >= 5) {
-            badges.push({ id: 'unitProfit', label: 'มูลค่าต่อหน่วยสูง', desc: `฿${avgProfitPerUnit.toFixed(1)}/ลูก` });
-        }
-
-        return {
-            title,
-            subtitle,
-            badges,
-            totalQty,
-        };
-    }, [summary, tierData, selectedMonth]);
+    }, [heatmapYear, loading]);
 
     // --- วันขายดีที่สุด ---
     const bestWorstDays = useMemo(() => {
@@ -249,225 +230,82 @@ export default function DashboardPage() {
                 </div>
             </div>
 
-            {/* --- บล็อกข้อความเชิงบวกและหมุดหมายความสำเร็จ --- */}
-            {positiveInsight && (
-                <div className="bg-gradient-to-r from-emerald-50 via-teal-50 to-white p-4 rounded-xl shadow-sm border border-emerald-200">
-                    <div className="flex items-start gap-3 mb-3">
-                        <div className="p-2 bg-emerald-100 text-emerald-700 rounded-lg shrink-0 mt-0.5">
-                            <Sparkles size={18} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-1">
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-600 text-white tracking-wide">
-                                    ไฮไลต์ผลงาน
-                                </span>
-                            </div>
-                            <h2 className="text-sm font-bold text-gray-800 leading-snug">
-                                {positiveInsight.title}
-                            </h2>
-                            <p className="text-xs text-gray-600 mt-0.5 leading-relaxed">
-                                {positiveInsight.subtitle}
-                            </p>
-                        </div>
-                    </div>
-
-                    {/* รายการเหรียญความสำเร็จ */}
-                    {positiveInsight.badges.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mb-3 pt-2.5 border-t border-emerald-100/80">
-                            {positiveInsight.badges.map(b => (
-                                <span
-                                    key={b.id}
-                                    className="inline-flex items-center gap-1.5 text-[11px] font-medium bg-white text-emerald-800 px-2.5 py-1 rounded-md border border-emerald-200 shadow-xs"
-                                >
-                                    <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                                    <span>{b.label}</span>
-                                    <span className="text-emerald-600 font-semibold text-[10px]">({b.desc})</span>
-                                </span>
-                            ))}
-                        </div>
-                    )}
-
-                    {/* บล็อก 3 ลำดับขั้นสถิติ (3-Tier Milestones) */}
-                    <div className="bg-white/95 backdrop-blur-xs p-3.5 rounded-xl border border-gray-200 shadow-2xs space-y-3.5">
-                        {/* ส่วนหัวของหมุดหมาย: ชื่อรอบ + ระดับความยาก */}
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-gray-100">
-                            <div>
-                                <div className="flex items-center gap-1.5 font-bold text-gray-800 text-sm">
-                                    <Target size={16} className="text-emerald-600 shrink-0" />
-                                    <span>หมุดหมาย 3 ระดับ{tierData.periodLabel}</span>
-                                </div>
-                                <p className="text-[11px] text-gray-500 mt-0.5">
-                                    {tierData.difficultyInfo.desc}
-                                </p>
-                            </div>
-
-                            {/* ป้ายหรือตัวเลือกระดับความยาก */}
-                            {tierData.canChangeDifficulty ? (
-                                <div className="flex items-center gap-1 bg-gray-50 p-1 rounded-lg border border-gray-200 shrink-0">
-                                    <span className="text-[10px] text-gray-500 font-medium px-1 flex items-center gap-1">
-                                        <Unlock size={11} className="text-teal-600" /> ตั้งค่าวันที่ 1:
-                                    </span>
-                                    {[
-                                        { key: 'easy', label: 'ผ่อนคลาย' },
-                                        { key: 'standard', label: 'มาตรฐาน' },
-                                        { key: 'hard', label: 'ท้าทาย' }
-                                    ].map(d => (
-                                        <button
-                                            key={d.key}
-                                            onClick={() => setMonthlyDifficulty(tierData.yearNum, tierData.monthNum, d.key)}
-                                            className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer transition ${
-                                                tierData.difficulty === d.key
-                                                    ? 'bg-emerald-600 text-white shadow-2xs'
-                                                    : 'text-gray-600 hover:bg-gray-200'
-                                            }`}
-                                        >
-                                            {d.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            ) : (
-                                <div className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-md border shrink-0 ${tierData.difficultyInfo.badgeClass}`}>
-                                    <Lock size={12} className="shrink-0" />
-                                    <span>{tierData.difficultyInfo.label} (ล็อคตลอดเดือน)</span>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* แถบระดับยศสูงสุดที่ได้รับ (Rank Standing Banner) */}
-                        <div className="flex items-center justify-between p-2.5 bg-gradient-to-r from-emerald-50 via-teal-50 to-white rounded-lg border border-emerald-200 shadow-2xs">
-                            <div className="flex items-center gap-2 min-w-0">
-                                <div className={`p-1.5 rounded-md shrink-0 ${tierData.completedCount > 0 ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-gray-100 text-gray-500'}`}>
-                                    <ShieldCheck size={16} />
-                                </div>
-                                <div className="min-w-0">
-                                    <p className="text-[10px] text-gray-500 font-medium">ระดับผลงานที่พิชิตได้ในรอบนี้</p>
-                                    <p className="text-xs font-bold text-gray-800 truncate">{tierData.rankTitle}</p>
-                                </div>
-                            </div>
-                            <span className="text-[11px] font-bold text-emerald-700 shrink-0 ml-2">
-                                สะสม {formatNumber(tierData.currentQty)} ลูก
-                            </span>
-                        </div>
-
-                        {/* การ์ดแสดงผล 3 Tiers (แยกสีตามระดับขั้นชัดเจน พร้อมตราประทับเกียรติยศ) */}
-                        <div className="grid grid-cols-3 gap-2">
-                            {tierData.tiers.map((t) => {
-                                const isCurrentActive = tierData.activeTier.id === t.id && !tierData.allCompleted;
-                                const isTier1 = t.id === 'tier1';
-                                const isTier2 = t.id === 'tier2';
-                                const isTier3 = t.id === 'tier3';
-
-                                return (
-                                    <div
-                                        key={t.id}
-                                        className={`p-2.5 rounded-xl border text-center transition-all flex flex-col justify-between ${
-                                            t.achieved
-                                                ? 'bg-gradient-to-b from-emerald-50 to-teal-50/80 border-2 border-emerald-500 text-emerald-950 shadow-xs'
-                                                : isCurrentActive
-                                                ? isTier1
-                                                    ? 'bg-white border-2 border-amber-500 ring-2 ring-amber-100 shadow-xs'
-                                                    : isTier2
-                                                    ? 'bg-white border-2 border-blue-500 ring-2 ring-blue-100 shadow-xs'
-                                                    : 'bg-white border-2 border-yellow-500 ring-2 ring-yellow-100 shadow-xs'
-                                                : 'bg-gray-50/60 border border-gray-200 text-gray-400'
-                                        }`}
-                                    >
-                                        <div>
-                                            {/* แถบตราประทับสถานะ */}
-                                            {t.achieved ? (
-                                                <div className="flex items-center justify-center gap-1 bg-emerald-600 text-white font-extrabold text-[10px] py-1 px-1.5 rounded-md mb-2 shadow-2xs">
-                                                    <ShieldCheck size={12} className="shrink-0" />
-                                                    <span>พิชิตสำเร็จ 100%</span>
-                                                </div>
-                                            ) : isCurrentActive ? (
-                                                <div className={`flex items-center justify-center gap-1 font-bold text-[10px] py-0.5 px-1.5 rounded-md mb-2 ${
-                                                    isTier1 ? 'bg-amber-600 text-white' : isTier2 ? 'bg-blue-600 text-white' : 'bg-yellow-600 text-white'
-                                                }`}>
-                                                    <Target size={11} className="shrink-0 animate-pulse" />
-                                                    <span>กำลังพิชิตขั้นนี้</span>
-                                                </div>
-                                            ) : (
-                                                <div className="flex items-center justify-center gap-1 bg-gray-100 text-gray-400 font-medium text-[9px] py-0.5 px-1 rounded-md mb-2">
-                                                    <Award size={10} className="shrink-0" />
-                                                    <span>ขั้นถัดไป</span>
-                                                </div>
-                                            )}
-
-                                            <div className="mb-0.5">
-                                                <span className={`text-[11px] font-bold ${
-                                                    t.achieved
-                                                        ? 'text-emerald-900'
-                                                        : isCurrentActive
-                                                        ? isTier1 ? 'text-amber-900' : isTier2 ? 'text-blue-900' : 'text-yellow-900'
-                                                        : 'text-gray-400'
-                                                }`}>
-                                                    {t.label}
-                                                </span>
-                                            </div>
-                                            <p className={`text-xs font-black ${
-                                                t.achieved
-                                                    ? 'text-emerald-700'
-                                                    : isCurrentActive
-                                                    ? 'text-gray-800'
-                                                    : 'text-gray-400'
-                                            }`}>
-                                                {formatNumber(t.target)} ลูก
-                                            </p>
-                                        </div>
-
-                                        <p className="text-[9px] mt-1.5 font-semibold">
-                                            {t.achieved ? (
-                                                <span className="text-emerald-700">ผ่านเกณฑ์สมบูรณ์</span>
-                                            ) : isCurrentActive ? (
-                                                <span className={isTier1 ? 'text-amber-700' : isTier2 ? 'text-blue-700' : 'text-yellow-700'}>
-                                                    ขาดอีก {formatNumber(tierData.remaining)} ลูก
-                                                </span>
-                                            ) : (
-                                                <span className="text-gray-400">รอดำเนินการ</span>
-                                            )}
-                                        </p>
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        {/* แถบความก้าวหน้าสู่ขั้นถัดไป หรือฉลองครบ 3 ขั้น */}
-                        {tierData.allCompleted ? (
-                            <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 p-3 rounded-xl text-white text-center shadow-xs">
-                                <p className="text-xs font-bold flex items-center justify-center gap-1.5">
-                                    <Award size={16} />
-                                    พิชิตครบทั้ง 3 ขั้นสำเร็จเรียบร้อย ยอดเยี่ยมมาก
-                                </p>
-                                <p className="text-[11px] text-emerald-100 mt-0.5">
-                                    ยอดสะสมรวม {formatNumber(tierData.currentQty)} ลูก (ยอดทะลุเป้าโบนัส +{formatNumber(tierData.bonusQty)} ลูก)
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="bg-gray-50/80 p-2.5 rounded-lg border border-gray-200">
-                                <div className="flex items-center justify-between text-[11px] mb-1">
-                                    <span className="font-semibold text-gray-700 flex items-center gap-1">
-                                        <Target size={13} className="text-teal-600" />
-                                        มุ่งสู่{tierData.activeTier.label} (เป้าหมาย {formatNumber(tierData.activeTier.target)} ลูก)
-                                    </span>
-                                    <span className="font-bold text-teal-700">
-                                        ขาดอีก {formatNumber(tierData.remaining)} ลูก
-                                    </span>
-                                </div>
-                                <div className="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
-                                    <div
-                                        className="bg-gradient-to-r from-teal-500 to-emerald-500 h-2 rounded-full transition-all duration-500"
-                                        style={{ width: `${tierData.progress}%` }}
-                                    />
-                                </div>
-                                <div className="flex justify-between items-center text-[10px] text-gray-500 mt-1">
-                                    <span>ฐานขั้นก่อนหน้า: {formatNumber(tierData.prevTarget)} ลูก</span>
-                                    <span>ความก้าวหน้า {tierData.progress}% สู่ขั้นนี้</span>
-                                </div>
-                            </div>
-                        )}
+            {/* --- GitHub-Style Sales Heatmap --- */}
+            <div className="bg-white p-4 rounded-xl shadow-md border border-gray-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm sm:text-base font-bold text-gray-800 flex items-center gap-2">
+                        <CalendarDays size={18} className="text-green-600 shrink-0" />
+                        <span>ปฏิทินยอดขายรายปี {heatmapYear + 543}</span>
+                    </h2>
+                    <div className="inline-flex bg-gray-100 p-1 rounded-lg border border-gray-200">
+                        <button
+                            type="button"
+                            onClick={() => setHeatmapMetric('units')}
+                            className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                heatmapMetric === 'units'
+                                    ? 'bg-green-600 text-white shadow-xs'
+                                    : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            จำนวนลูก
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setHeatmapMetric('profit')}
+                            className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                heatmapMetric === 'profit'
+                                    ? 'bg-green-600 text-white shadow-xs'
+                                    : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            กำไร (฿)
+                        </button>
                     </div>
                 </div>
-            )}
+
+                <div ref={heatmapScrollRef} className="overflow-x-auto pb-1">
+                    <div className="min-w-[820px]">
+                        <ActivityCalendar
+                            data={heatmapData}
+                            colorScheme="light"
+                            theme={HEATMAP_THEME}
+                            labels={CALENDAR_LABELS}
+                            blockSize={13}
+                            blockMargin={3}
+                            blockRadius={3}
+                            fontSize={12}
+                            showTotalCount={false}
+                            showColorLegend
+                            showMonthLabels
+                            renderBlock={(block, activity) =>
+                                cloneElement(block, {
+                                    onClick: () => setSelectedHeatmapDate(activity.date),
+                                    style: { cursor: 'pointer' },
+                                    stroke: inspectedDate === activity.date ? '#14532d' : undefined,
+                                    strokeWidth: inspectedDate === activity.date ? 2 : undefined,
+                                })
+                            }
+                        />
+                    </div>
+                </div>
+
+                <div className="bg-green-50/70 border border-green-200 rounded-lg px-3.5 py-2.5 text-sm sm:text-base font-medium text-gray-800">
+                    {inspectedEntry ? (
+                        inspectedEntry.units > 0 ? (
+                            <p>
+                                {formatThaiShortDate(inspectedEntry.date)} | ขาย {formatNumber(inspectedEntry.units)} ลูก | ทุน ฿{formatDecimal(inspectedEntry.avgCost)} | ขาย ฿{formatDecimal(inspectedEntry.avgSell)} | กำไร{' '}
+                                <span className="font-bold text-green-700">฿{formatNumber(inspectedEntry.profit)}</span>
+                            </p>
+                        ) : (
+                            <p className="text-gray-600">
+                                {formatThaiShortDate(inspectedEntry.date)} | ไม่มีรายการขาย
+                            </p>
+                        )
+                    ) : (
+                        <p className="text-gray-500">แตะช่องวันในปฏิทินเพื่อดูรายละเอียดยอดขาย</p>
+                    )}
+                </div>
+            </div>
 
             {/* --- Motivation Cards (วันขายดีสุด + เดือนปังสุด) --- */}
             <div className="grid grid-cols-2 gap-3">
@@ -508,17 +346,17 @@ export default function DashboardPage() {
                             <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                             <YAxis yAxisId="left" orientation="left" stroke="#8884d8" tick={{ fontSize: 10 }} />
                             <YAxis yAxisId="right" orientation="right" stroke="#ff7300" tick={{ fontSize: 10 }} />
-                            <Tooltip formatter={(value, name) => [formatNumber(value), name]} labelStyle={{ color: '#333' }} />
+                            <Tooltip
+                                formatter={(value, name) => [
+                                    name === 'จำนวน (ลูก)' ? `${formatNumber(value)} ลูก` : `฿${formatNumber(value)}`,
+                                    name
+                                ]}
+                                labelStyle={{ color: '#111827', fontWeight: 600 }}
+                            />
                             <Legend wrapperStyle={{ fontSize: 11 }} />
-                            <Bar yAxisId="left" dataKey="totalCost" name="ต้นทุน" fill="#fca5a5" radius={[4, 4, 0, 0]} barSize={16}>
-                                <LabelList dataKey="totalCost" position="top" formatter={formatK} fill="#9ca3af" fontSize={9} />
-                            </Bar>
-                            <Bar yAxisId="left" dataKey="netProfit" name="กำไร" fill="#16a34a" radius={[4, 4, 0, 0]} barSize={16}>
-                                <LabelList dataKey="netProfit" position="top" formatter={formatK} fill="#16a34a" fontSize={9} fontWeight="bold" />
-                            </Bar>
-                            <Area yAxisId="right" type="monotone" dataKey="totalQty" name="จำนวน (ลูก)" fill="#ffedd5" stroke="#f97316" strokeWidth={2}>
-                                <LabelList dataKey="totalQty" position="top" formatter={formatK} fill="#f97316" fontSize={9} offset={10} />
-                            </Area>
+                            <Bar yAxisId="left" dataKey="totalCost" name="ต้นทุน" fill="#fca5a5" radius={[4, 4, 0, 0]} barSize={16} />
+                            <Bar yAxisId="left" dataKey="netProfit" name="กำไร" fill="#16a34a" radius={[4, 4, 0, 0]} barSize={16} />
+                            <Area yAxisId="right" type="monotone" dataKey="totalQty" name="จำนวน (ลูก)" fill="#ffedd5" stroke="#f97316" strokeWidth={2} />
                         </ComposedChart>
                     </ResponsiveContainer>
                 </div>
