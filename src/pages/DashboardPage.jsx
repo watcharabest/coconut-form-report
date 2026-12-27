@@ -6,8 +6,15 @@ import { ActivityCalendar } from 'react-activity-calendar';
 import {
     LineChart, Line, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ComposedChart, Area
 } from 'recharts';
-import { LayoutDashboard, TrendingUp, Filter, Trophy, CalendarDays, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, TrendingUp, Filter, Trophy, CalendarDays, BarChart3, Sparkles, Truck, Building2, History } from 'lucide-react';
 import { buildHeatmapDataset, formatThaiShortDate, resolveHeatmapYear } from '../lib/heatmapAnalytics';
+import {
+    buildWrappedStoryData,
+    computeNearRoundMilestone,
+    computeOnThisDay,
+    computeTangibleScale,
+} from '../lib/storyAnalytics';
+import CoconutWrappedModal from '../components/CoconutWrappedModal';
 
 const HEATMAP_THEME = {
     light: ['#f3f4f6', '#dcfce7', '#86efac', '#22c55e', '#15803d'],
@@ -29,6 +36,7 @@ export default function DashboardPage() {
     const [selectedMonth, setSelectedMonth] = useState('All');
     const [heatmapMetric, setHeatmapMetric] = useState('units');
     const [selectedHeatmapDate, setSelectedHeatmapDate] = useState(null);
+    const [wrappedOpen, setWrappedOpen] = useState(false);
     const heatmapScrollRef = useRef(null);
 
     const thaiMonths = [
@@ -213,6 +221,24 @@ export default function DashboardPage() {
         }));
     }, [data, selectedYear]);
 
+    // --- Story, Scale, On This Day & Near Round Milestone ---
+    const tangibleScale = useMemo(
+        () => computeTangibleScale(summary.totalQty),
+        [summary.totalQty]
+    );
+
+    const nearMilestone = useMemo(
+        () => computeNearRoundMilestone(summary.totalQty, summary.totalProfit, summary.avgProfitPerUnit),
+        [summary.totalQty, summary.totalProfit, summary.avgProfitPerUnit]
+    );
+
+    const onThisDay = useMemo(() => computeOnThisDay(data), [data]);
+
+    const wrappedData = useMemo(
+        () => buildWrappedStoryData(data, selectedYear),
+        [data, selectedYear]
+    );
+
     const formatNumber = (num) => (num || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
     const formatDecimal = (num) => (num || 0).toLocaleString('th-TH', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     const formatCompactBaht = (num) => {
@@ -248,6 +274,18 @@ export default function DashboardPage() {
                         {thaiMonths.map(month => (<option key={month.id} value={month.id}>{month.name}</option>))}
                     </select>
                 </div>
+
+                {/* Wrapped Entry Button */}
+                {wrappedData.totalUnits > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setWrappedOpen(true)}
+                        className="w-full min-h-[44px] bg-green-600 hover:bg-green-700 text-white text-sm sm:text-base font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                        <Sparkles size={18} />
+                        <span>ดูสรุปผลงานปี {wrappedData.buddhistYear} (Wrapped)</span>
+                    </button>
+                )}
             </div>
 
             {/* --- KPI Cards (2x2 grid for mobile) --- */}
@@ -299,6 +337,52 @@ export default function DashboardPage() {
                     </h3>
                 </div>
             </div>
+
+            {/* --- Near Round Milestone Countdown Banner (Conditional <=10%) --- */}
+            {nearMilestone && (
+                <div className="bg-gradient-to-r from-amber-50 via-emerald-50 to-white p-4 rounded-xl border border-amber-200 shadow-sm space-y-2.5">
+                    <div className="flex items-start gap-2.5">
+                        <Sparkles size={18} className="text-amber-600 shrink-0 mt-0.5" />
+                        <p className="text-sm sm:text-base font-semibold text-gray-800 leading-snug tabular-nums">
+                            {nearMilestone.type === 'profit'
+                                ? `ใกล้ถึงเป้าหมายใหญ่แล้ว: อีกเพียง ฿${formatNumber(nearMilestone.remaining)} (ประมาณ ${formatNumber(nearMilestone.estimatedUnitsNeeded)} ลูก) กำไรจะแตะ ฿${formatNumber(nearMilestone.target)}`
+                                : `ใกล้ถึงเป้าหมายใหญ่แล้ว: อีกเพียง ${formatNumber(nearMilestone.remaining)} ลูก ยอดขายจะแตะ ${formatNumber(nearMilestone.target)} ลูก`}
+                        </p>
+                    </div>
+                    <div className="w-full h-2.5 bg-amber-100 rounded-full overflow-hidden">
+                        <div
+                            className="h-full bg-green-600 rounded-full transition-all duration-500"
+                            style={{ width: `${nearMilestone.progressPct}%` }}
+                        />
+                    </div>
+                    <p className="text-xs text-gray-600 text-right tabular-nums font-medium">
+                        ความคืบหน้า {nearMilestone.progressPct}%
+                    </p>
+                </div>
+            )}
+
+            {/* --- Tangible Scale Card --- */}
+            {summary.totalQty > 0 && (
+                <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200 space-y-3">
+                    <h2 className="text-sm sm:text-base font-bold text-gray-800">ยอดขายนี้ใหญ่แค่ไหน</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-3 flex items-start gap-2.5">
+                            <Truck size={20} className="text-green-700 shrink-0 mt-0.5" />
+                            <p className="text-sm sm:text-base text-gray-800 leading-snug tabular-nums">
+                                <span className="font-bold">น้ำหนักมะพร้าวรวม ~{tangibleScale.totalTons.toLocaleString('th-TH')} ตัน</span>{' '}
+                                <span className="text-gray-600">(เท่ารถกระบะ {formatNumber(tangibleScale.pickupTrucks)} คัน)</span>
+                            </p>
+                        </div>
+                        <div className="bg-emerald-50/70 border border-emerald-100 rounded-xl p-3 flex items-start gap-2.5">
+                            <Building2 size={20} className="text-green-700 shrink-0 mt-0.5" />
+                            <p className="text-sm sm:text-base text-gray-800 leading-snug tabular-nums">
+                                <span className="font-bold">วางซ้อนกันสูง {tangibleScale.heightKm.toLocaleString('th-TH')} กม.</span>{' '}
+                                <span className="text-gray-600">(สูงกว่าตึกใบหยก 2 ถึง {tangibleScale.baiyokeMultiples.toLocaleString('th-TH')} เท่า)</span>
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* --- GitHub-Style Sales Heatmap --- */}
             <div className="bg-white p-4 rounded-xl shadow-md border border-gray-200 space-y-3">
@@ -402,6 +486,46 @@ export default function DashboardPage() {
                     </div>
                 )}
             </div>
+
+            {/* --- On This Day Card --- */}
+            {onThisDay && (
+                <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <h2 className="text-sm sm:text-base font-bold text-gray-800 flex items-center gap-2">
+                            <History size={18} className="text-green-600 shrink-0" />
+                            <span>วันนี้เมื่อปีที่แล้ว</span>
+                        </h2>
+                        <span
+                            className={`text-xs font-semibold px-2.5 py-1 rounded-full tabular-nums ${
+                                onThisDay.unitsDiff > 0
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : onThisDay.unitsDiff < 0
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-gray-100 text-gray-700 border border-gray-200'
+                            }`}
+                        >
+                            {onThisDay.unitsDiff > 0
+                                ? `มากกว่าปีก่อน +${formatNumber(onThisDay.unitsDiff)} ลูก`
+                                : onThisDay.unitsDiff < 0
+                                ? `น้อยกว่าปีก่อน -${formatNumber(Math.abs(onThisDay.unitsDiff))} ลูก`
+                                : 'เท่ากับปีก่อน'}
+                        </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+                        <div className="bg-gray-50 border border-gray-200 rounded-xl p-3">
+                            <p className="text-xs text-gray-500">{onThisDay.prevDateLabel}</p>
+                            <p className="text-base font-bold text-gray-800 mt-0.5">{formatNumber(onThisDay.prevUnits)} ลูก</p>
+                            <p className="text-xs text-gray-600">กำไร ฿{formatNumber(onThisDay.prevProfit)}</p>
+                        </div>
+                        <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+                            <p className="text-xs text-emerald-700 font-medium">{onThisDay.currentDateLabel}</p>
+                            <p className="text-base font-bold text-gray-900 mt-0.5">{formatNumber(onThisDay.currentUnits)} ลูก</p>
+                            <p className="text-xs text-emerald-700 font-medium">กำไร ฿{formatNumber(onThisDay.currentProfit)}</p>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* --- Tremor-Style Top Months BarList --- */}
             {topMonths.length > 0 && (
@@ -536,6 +660,11 @@ export default function DashboardPage() {
                 </div>
             </div>
 
+            <CoconutWrappedModal
+                isOpen={wrappedOpen}
+                onClose={() => setWrappedOpen(false)}
+                storyData={wrappedData}
+            />
         </div>
     );
 }
