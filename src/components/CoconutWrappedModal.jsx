@@ -1,6 +1,7 @@
 // src/components/CoconutWrappedModal.jsx
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { toPng } from 'html-to-image';
+import confetti from 'canvas-confetti';
 import {
   X,
   ChevronLeft,
@@ -19,10 +20,8 @@ import {
   Check,
   TrendingUp,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import CoconutDropCanvas from './CoconutDropCanvas';
-import CelebrationCanvas from './CelebrationCanvas';
 import { getDynamicScalePair } from '../lib/storyAnalytics';
 
 const TOTAL_SLIDES = 4;
@@ -101,7 +100,6 @@ export default function CoconutWrappedModal({
   const [slide, setSlide] = useState(0);
   const [slide1Count, setSlide1Count] = useState(0);
   const [dropReplayKey, setDropReplayKey] = useState(0);
-  const [celebrationKey, setCelebrationKey] = useState(0);
   const [exportState, setExportState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const touchStartXRef = useRef(null);
   const cardRef = useRef(null);
@@ -140,6 +138,43 @@ export default function CoconutWrappedModal({
   const avgUnitsCounter = useConstantRateCounter(avgUnitsPerDay, 1500, isOpen && slide === 2, slide);
   const totalProfitCounter = useConstantRateCounter(totalProfit, profitDurationMs, isOpen && slide === 2, slide);
   const profitFinished = isOpen && slide === 2 && totalProfitCounter.done;
+
+  // Automatically fire canvas-confetti once per Slide 3 completion
+  useEffect(() => {
+    if (!profitFinished) return undefined;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return undefined;
+
+    const colors = ['#FBBF24', '#FDE68A', '#34D399', '#FEFCE8'];
+    const fireVolley = (particleCount) => {
+      confetti({
+        particleCount,
+        angle: 60,
+        spread: 58,
+        origin: { x: 0.12, y: 0.85 },
+        colors,
+        zIndex: 200,
+      });
+      confetti({
+        particleCount,
+        angle: 120,
+        spread: 58,
+        origin: { x: 0.88, y: 0.85 },
+        colors,
+        zIndex: 200,
+      });
+    };
+
+    fireVolley(55);
+    const timer = window.setTimeout(() => fireVolley(35), 260);
+
+    return () => {
+      window.clearTimeout(timer);
+      confetti.reset();
+    };
+  }, [profitFinished]);
 
   if (!isOpen || !storyData) return null;
 
@@ -217,11 +252,6 @@ export default function CoconutWrappedModal({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Classy corner fireworks rendered behind Slide 3 content */}
-      {slide === 2 && (
-        <CelebrationCanvas active={profitFinished} replayKey={celebrationKey} />
-      )}
-
       {/* Top Progress Bars & Close */}
       <div className="relative z-10 max-w-md w-full mx-auto space-y-3">
         <div className="grid grid-cols-4 gap-1.5">
@@ -404,17 +434,6 @@ export default function CoconutWrappedModal({
                 ฿{formatInt(totalProfitCounter.value)}
               </div>
             </div>
-
-            {profitFinished && (
-              <button
-                type="button"
-                onClick={() => setCelebrationKey((k) => k + 1)}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-200 hover:text-amber-100 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-amber-300/30 transition-colors cursor-pointer"
-              >
-                <Sparkles size={13} />
-                <span>จุดพลุอีกครั้ง</span>
-              </button>
-            )}
           </div>
         )}
 
