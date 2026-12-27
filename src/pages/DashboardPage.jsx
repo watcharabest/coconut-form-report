@@ -14,7 +14,6 @@ import {
   Legend,
   ResponsiveContainer,
   ComposedChart,
-  Area,
 } from 'recharts';
 import {
   LayoutDashboard,
@@ -325,7 +324,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-stone-50">
-      <div className="p-4 pb-24 max-w-5xl mx-auto space-y-4">
+      <div className="p-4 pb-28 max-w-5xl mx-auto space-y-4">
         {/* Header & Filters */}
         <div className="flex flex-col gap-3">
           <h1 className="text-xl font-bold text-stone-900 flex items-center gap-2">
@@ -557,8 +556,8 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div ref={heatmapScrollRef} className="overflow-x-auto pb-1">
-            <div className="min-w-[820px]">
+          <div ref={heatmapScrollRef} className="overflow-x-auto pb-1 flex justify-start md:justify-center">
+            <div className="min-w-[820px] md:min-w-0 shrink-0">
               <ActivityCalendar
                 data={heatmapData}
                 colorScheme="light"
@@ -763,7 +762,16 @@ export default function DashboardPage() {
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar yAxisId="left" dataKey="totalCost" name="ต้นทุน" fill="#94a3b8" radius={[4, 4, 0, 0]} barSize={16} />
                 <Bar yAxisId="left" dataKey="netProfit" name="กำไร" fill="#15803d" radius={[4, 4, 0, 0]} barSize={16} />
-                <Area yAxisId="right" type="monotone" dataKey="totalQty" name="จำนวน (ลูก)" fill="#fef3c7" stroke="#d97706" strokeWidth={2} />
+                <Line
+                  yAxisId="right"
+                  type="monotone"
+                  dataKey="totalQty"
+                  name="จำนวน (ลูก)"
+                  stroke="#d97706"
+                  strokeWidth={2.5}
+                  dot={{ r: 3.5, fill: '#d97706', stroke: '#ffffff', strokeWidth: 1.5 }}
+                  activeDot={{ r: 5 }}
+                />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -843,6 +851,7 @@ export default function DashboardPage() {
           onClose={() => setWrappedOpen(false)}
           storyData={wrappedData}
           scalePair={wrappedScalePair}
+          scaleOffset={scaleOffset}
         />
       </div>
     </div>

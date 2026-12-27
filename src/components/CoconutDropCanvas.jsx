@@ -1,10 +1,16 @@
 // src/components/CoconutDropCanvas.jsx
 import { useEffect, useRef } from 'react';
 
-const COCONUT_SHADES = ['#1B4332', '#2D6A4F', '#40916C', '#74C69D'];
-const HIGHLIGHT_COLOR = 'rgba(216, 243, 220, 0.42)';
+const SHADE_PALETTES = [
+  { body: '#1B4332', mid: '#2D6A4F', highlight: '#A7F3D0', shadow: '#0B291C' },
+  { body: '#2D6A4F', mid: '#40916C', highlight: '#D8F3DC', shadow: '#123325' },
+  { body: '#357A5B', mid: '#40916C', highlight: '#D8F3DC', shadow: '#143828' },
+  { body: '#245842', mid: '#3A8261', highlight: '#A7F3D0', shadow: '#0E2E20' },
+];
+
 const MAX_DURATION_SEC = 6.5;
 const MIN_DURATION_SEC = 0.8;
+const HERO_COUNT_TARGET = 32;
 
 function computeEffectiveRate(totalUnits, requestedRate) {
   if (totalUnits <= 0) return requestedRate;
@@ -18,18 +24,59 @@ function computeEffectiveRate(totalUnits, requestedRate) {
   return requestedRate;
 }
 
-function stampCoconut(ctx, x, y, r, shadeIndex) {
-  ctx.fillStyle = COCONUT_SHADES[shadeIndex];
+/**
+ * Pre-render a shaded 3D oval coconut sprite onto an offscreen canvas.
+ */
+function createOvalSprite(rx, ry, palette, withStemCap = false) {
+  const pad = 2;
+  const c = document.createElement('canvas');
+  c.width = Math.ceil((rx + pad) * 2);
+  c.height = Math.ceil((ry + pad) * 2);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+
+  const cx = c.width / 2;
+  const cy = c.height / 2;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1, ry / rx);
+
+  // Radial 3D husk shading
+  const grad = ctx.createRadialGradient(-rx * 0.34, -rx * 0.34, rx * 0.1, 0, 0, rx);
+  grad.addColorStop(0, palette.highlight);
+  grad.addColorStop(0.28, palette.mid);
+  grad.addColorStop(0.75, palette.body);
+  grad.addColorStop(1, palette.shadow);
+
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
   ctx.fill();
 
-  if (r >= 2.5) {
-    ctx.fillStyle = HIGHLIGHT_COLOR;
+  if (withStemCap) {
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(11, 41, 28, 0.7)';
+    ctx.stroke();
+
+    // Subtle 3-point stem cap detail
+    ctx.fillStyle = '#0B291C';
+    const dotR = Math.max(1.1, rx * 0.11);
     ctx.beginPath();
-    ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.28, 0, Math.PI * 2);
+    ctx.arc(rx * 0.14, rx * 0.08, dotR, 0, Math.PI * 2);
+    ctx.arc(rx * 0.34, rx * 0.2, dotR * 0.9, 0, Math.PI * 2);
+    ctx.arc(rx * 0.12, rx * 0.3, dotR * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle crisp top-left gleam
+    ctx.beginPath();
+    ctx.arc(-rx * 0.32, -rx * 0.32, rx * 0.22, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(216, 243, 220, 0.38)';
     ctx.fill();
   }
+
+  ctx.restore();
+  return c;
 }
 
 export default function CoconutDropCanvas({
@@ -56,15 +103,15 @@ export default function CoconutDropCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
 
-    const logicalWidth = Math.max(200, canvas.clientWidth || 320);
-    const logicalHeight = Math.max(120, canvas.clientHeight || 168);
-    const dpr = window.devicePixelRatio || 1;
+    const logicalWidth = Math.max(220, canvas.clientWidth || 320);
+    const logicalHeight = Math.max(140, canvas.clientHeight || 176);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
 
     canvas.width = Math.floor(logicalWidth * dpr);
     canvas.height = Math.floor(logicalHeight * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Offscreen baked layer for all settled coconuts
+    // Offscreen baked layers: 1:1 granular mound + settled foreground hero coconuts
     const settledCanvas = document.createElement('canvas');
     settledCanvas.width = canvas.width;
     settledCanvas.height = canvas.height;
@@ -72,49 +119,116 @@ export default function CoconutDropCanvas({
     if (!settledCtx) return undefined;
     settledCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Auto-scaled radius targeting ~52% area coverage
+    const settledHeroCanvas = document.createElement('canvas');
+    settledHeroCanvas.width = canvas.width;
+    settledHeroCanvas.height = canvas.height;
+    const settledHeroCtx = settledHeroCanvas.getContext('2d');
+    if (!settledHeroCtx) return undefined;
+    settledHeroCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Subtle grounded floor contact shadow on the settled base layer
+    const shadowGrad = settledCtx.createLinearGradient(0, logicalHeight - 16, 0, logicalHeight);
+    shadowGrad.addColorStop(0, 'rgba(6, 27, 18, 0)');
+    shadowGrad.addColorStop(1, 'rgba(6, 27, 18, 0.55)');
+    settledCtx.fillStyle = shadowGrad;
+    settledCtx.fillRect(0, logicalHeight - 16, logicalWidth, 16);
+
+    // Auto-scaled granular radius targeting ~52% coverage
     const radius = Math.max(
-      1.1,
+      1.3,
       Math.min(
-        6.5,
-        Math.sqrt((logicalWidth * logicalHeight * 0.52) / Math.max(1, safeUnits * Math.PI))
+        5.5,
+        Math.sqrt((logicalWidth * logicalHeight * 0.5) / Math.max(1, safeUnits * Math.PI))
       )
+    );
+    const rx = radius * 1.15;
+    const ry = radius * 0.96;
+
+    // Pre-render 4 small shaded oval sprites & 3 foreground hero coconut sprites
+    const smallSprites = SHADE_PALETTES.map((pal) => createOvalSprite(rx, ry, pal, false));
+    const heroRadii = [8.5, 10, 11.5];
+    const heroSprites = heroRadii.map((hr, idx) =>
+      createOvalSprite(hr * 1.08, hr * 0.94, SHADE_PALETTES[idx % SHADE_PALETTES.length], true)
     );
 
     const cols = Math.ceil(logicalWidth);
     const heightMap = new Float32Array(cols);
-    const maxPileHeight = logicalHeight - radius * 2.2;
+    const maxPileHeight = logicalHeight * 0.62;
+    const maxSlope = 0.72;
 
-    // Calibrated area per coconut so pile visibly rises bottom-to-top to ~60-65% max height
-    const rawArea = Math.PI * radius * radius * 1.15;
-    const targetFillArea = logicalWidth * maxPileHeight * 0.72;
+    // Target organic hill area so center peak sits around ~55-60% height
+    const rawArea = Math.PI * rx * ry * 1.1;
+    const targetFillArea = logicalWidth * maxPileHeight * 0.56;
     const areaPerCoconut = Math.min(rawArea, targetFillArea / Math.max(1, safeUnits));
-    const spread = Math.max(1, Math.round(radius * 1.2));
+    const spread = Math.max(2, Math.round(radius * 2.2));
 
-    const settleAt = (rawX, shadeIndex) => {
+    let rng = (replayKey + 1) * 1664525 + 1013904223;
+    const nextRand = () => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng / 4294967296;
+    };
+
+    // Center-weighted Box-Muller Gaussian X coordinate for natural mound silhouette
+    const padding = Math.max(10, radius * 2);
+    const nextGaussianX = () => {
+      const u1 = Math.max(0.0001, nextRand());
+      const u2 = nextRand();
+      const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      const mean = logicalWidth * 0.5;
+      const stdDev = logicalWidth * 0.24;
+      return Math.max(padding, Math.min(logicalWidth - padding, mean + z * stdDev));
+    };
+
+    // Settle a 1:1 granular coconut with iterative angle-of-repose relaxation
+    const settleGranular = (rawX, shadeIndex) => {
       let col = Math.max(0, Math.min(cols - 1, Math.round(rawX)));
 
-      // 1-step natural slope roll check
-      if (col > 0 && heightMap[col - 1] < heightMap[col] - radius) {
-        col -= 1;
-      } else if (col + 1 < cols && heightMap[col + 1] < heightMap[col] - radius) {
-        col += 1;
+      for (let step = 0; step < 12; step += 1) {
+        const cur = heightMap[col];
+        const left = col > 0 ? heightMap[col - 1] : cur;
+        const right = col < cols - 1 ? heightMap[col + 1] : cur;
+        const dropL = cur - left;
+        const dropR = cur - right;
+
+        if (dropL > maxSlope && dropL >= dropR) {
+          col -= 1;
+        } else if (dropR > maxSlope) {
+          col += 1;
+        } else {
+          break;
+        }
       }
 
       const currentH = heightMap[col];
-      const settleY = Math.max(radius, logicalHeight - currentH - radius * 0.5);
-      stampCoconut(settledCtx, col, settleY, radius, shadeIndex);
+      const settleY = Math.max(ry, logicalHeight - currentH - ry * 0.45);
+      const sprite = smallSprites[shadeIndex];
+      settledCtx.drawImage(sprite, col - sprite.width / 2, settleY - sprite.height / 2);
 
+      // Triangular smoothing deposit avoids spiky vertical columns
       const start = Math.max(0, col - spread);
       const end = Math.min(cols - 1, col + spread);
-      const span = end - start + 1;
-      const dh = areaPerCoconut / span;
-
+      let weightSum = 0;
       for (let c = start; c <= end; c += 1) {
-        const nextH = heightMap[c] + dh;
+        weightSum += spread + 1 - Math.abs(c - col);
+      }
+      const unitArea = areaPerCoconut / weightSum;
+      for (let c = start; c <= end; c += 1) {
+        const w = spread + 1 - Math.abs(c - col);
+        const nextH = heightMap[c] + unitArea * w;
         heightMap[c] = nextH > maxPileHeight ? maxPileHeight : nextH;
       }
     };
+
+    const drawHero = (targetCtx, x, y, rot, spriteIdx) => {
+      const sprite = heroSprites[spriteIdx];
+      targetCtx.save();
+      targetCtx.translate(x, y);
+      targetCtx.rotate(rot);
+      targetCtx.drawImage(sprite, -sprite.width / 2, -sprite.height / 2);
+      targetCtx.restore();
+    };
+
+    const heroTargetCount = Math.min(HERO_COUNT_TARGET, Math.max(8, Math.min(safeUnits, HERO_COUNT_TARGET)));
 
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -122,39 +236,45 @@ export default function CoconutDropCanvas({
 
     if (prefersReducedMotion) {
       for (let i = 0; i < safeUnits; i += 1) {
-        const x = ((i * 2654435761) >>> 0) % cols;
-        const shade = i & 3;
-        settleAt(x, shade);
+        settleGranular(nextGaussianX(), i & 3);
+      }
+      for (let h = 0; h < heroTargetCount; h += 1) {
+        const hx = nextGaussianX();
+        const col = Math.max(0, Math.min(cols - 1, Math.round(hx)));
+        const spriteIdx = h % heroSprites.length;
+        const hr = heroRadii[spriteIdx];
+        const hy = Math.max(hr, logicalHeight - heightMap[col] - hr * 0.55);
+        drawHero(settledHeroCtx, hx, hy, (nextRand() - 0.5) * 1.4, spriteIdx);
       }
       ctx.clearRect(0, 0, logicalWidth, logicalHeight);
       ctx.drawImage(settledCanvas, 0, 0, logicalWidth, logicalHeight);
+      ctx.drawImage(settledHeroCanvas, 0, 0, logicalWidth, logicalHeight);
       onCountUpdateRef.current?.(safeUnits);
       return undefined;
     }
 
-    // Flat typed-array particle pool (O(1) swap-remove, zero GC churn)
-    const maxPool = Math.min(14000, Math.max(2000, Math.ceil(effectiveRate * 0.55) + 500));
+    // Flat typed-array particle pool for 1:1 granular coconuts (O(1) swap-remove)
+    const maxPool = Math.min(12000, Math.max(2000, Math.ceil(effectiveRate * 0.55) + 500));
     const px = new Float32Array(maxPool);
     const py = new Float32Array(maxPool);
     const pvx = new Float32Array(maxPool);
     const pvy = new Float32Array(maxPool);
     const pshade = new Uint8Array(maxPool);
 
+    // Foreground tumbling hero coconuts
+    const heroActive = [];
+    const heroInterval = safeUnits / Math.max(1, heroTargetCount);
+    let heroSpawned = 0;
+
     let activeCount = 0;
     let spawnedCount = 0;
     let spawnCarry = 0;
     let lastTime = performance.now();
     let lastEmitTime = 0;
-    let rng = (replayKey + 1) * 1664525 + 1013904223;
     let rafId = null;
 
-    const nextRand = () => {
-      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
-      return rng / 4294967296;
-    };
-
-    const gravity = 1900; // px/s^2 for crisp ~0.42s fall across ~168px canvas
-    const twoPi = Math.PI * 2;
+    const gravity = 1850;
+    const heroGravity = 1350;
 
     onCountUpdateRef.current?.(0);
 
@@ -162,55 +282,68 @@ export default function CoconutDropCanvas({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      // Spawn exact quota for this frame
+      // Spawn exact 1:1 granular quota
       if (spawnedCount < safeUnits) {
         spawnCarry += effectiveRate * dt;
-        const toSpawn = Math.min(
-          safeUnits - spawnedCount,
-          Math.floor(spawnCarry)
-        );
+        const toSpawn = Math.min(safeUnits - spawnedCount, Math.floor(spawnCarry));
         spawnCarry -= toSpawn;
 
         for (let s = 0; s < toSpawn; s += 1) {
           const shade = (spawnedCount + s) & 3;
-          const x = radius + nextRand() * (logicalWidth - radius * 2);
+          const x = nextGaussianX();
 
           if (activeCount < maxPool) {
             px[activeCount] = x;
-            py[activeCount] = -radius - nextRand() * 28;
-            pvx[activeCount] = (nextRand() - 0.5) * 40;
-            pvy[activeCount] = 120 + nextRand() * 140;
+            py[activeCount] = -ry - nextRand() * 34;
+            pvx[activeCount] = (nextRand() - 0.5) * 32;
+            pvy[activeCount] = 110 + nextRand() * 140;
             pshade[activeCount] = shade;
             activeCount += 1;
           } else {
-            // Safety overflow: settle directly onto baked layer so 1:1 count is always exact
-            settleAt(x, shade);
+            settleGranular(x, shade);
           }
         }
         spawnedCount += toSpawn;
+
+        // Spawn staggered hero coconuts synced with progress
+        while (heroSpawned < heroTargetCount && spawnedCount >= Math.floor((heroSpawned + 0.35) * heroInterval)) {
+          const spriteIdx = heroSpawned % heroSprites.length;
+          const hr = heroRadii[spriteIdx];
+          heroActive.push({
+            x: nextGaussianX(),
+            y: -hr - nextRand() * 18,
+            vx: (nextRand() - 0.5) * 48,
+            vy: 80 + nextRand() * 70,
+            rot: nextRand() * Math.PI * 2,
+            vrot: (nextRand() - 0.5) * 5.2,
+            bounces: 0,
+            spriteIdx,
+            r: hr,
+          });
+          heroSpawned += 1;
+        }
       }
 
-      // Advance active falling particles & bake landed ones onto settledCanvas
+      // Advance 1:1 granular particles
       let i = 0;
       while (i < activeCount) {
         let x = px[i] + pvx[i] * dt;
         const vy = pvy[i] + gravity * dt;
         const y = py[i] + vy * dt;
 
-        if (x < radius) {
-          x = radius;
-          pvx[i] = Math.abs(pvx[i]) * 0.5;
-        } else if (x > logicalWidth - radius) {
-          x = logicalWidth - radius;
-          pvx[i] = -Math.abs(pvx[i]) * 0.5;
+        if (x < rx) {
+          x = rx;
+          pvx[i] = Math.abs(pvx[i]) * 0.4;
+        } else if (x > logicalWidth - rx) {
+          x = logicalWidth - rx;
+          pvx[i] = -Math.abs(pvx[i]) * 0.4;
         }
 
         const col = Math.max(0, Math.min(cols - 1, Math.round(x)));
-        const floorY = logicalHeight - heightMap[col] - radius;
+        const floorY = logicalHeight - heightMap[col] - ry;
 
         if (y >= floorY) {
-          settleAt(x, pshade[i]);
-          // O(1) swap-remove with last active particle
+          settleGranular(x, pshade[i]);
           const last = activeCount - 1;
           if (i !== last) {
             px[i] = px[last];
@@ -228,33 +361,71 @@ export default function CoconutDropCanvas({
         }
       }
 
-      // Render: 1 blit of settledCanvas + 4 batched shade fills for active falling particles
-      ctx.clearRect(0, 0, logicalWidth, logicalHeight);
-      ctx.drawImage(settledCanvas, 0, 0, logicalWidth, logicalHeight);
+      // Advance foreground tumbling hero coconuts with gentle crest bounce
+      let hIdx = 0;
+      while (hIdx < heroActive.length) {
+        const h = heroActive[hIdx];
+        h.vy += heroGravity * dt;
+        h.x += h.vx * dt;
+        h.y += h.vy * dt;
+        h.rot += h.vrot * dt;
 
-      if (activeCount > 0) {
-        for (let shadeIdx = 0; shadeIdx < 4; shadeIdx += 1) {
-          ctx.fillStyle = COCONUT_SHADES[shadeIdx];
-          ctx.beginPath();
-          for (let j = 0; j < activeCount; j += 1) {
-            if (pshade[j] === shadeIdx) {
-              const x = px[j];
-              const y = py[j];
-              ctx.moveTo(x + radius, y);
-              ctx.arc(x, y, radius, 0, twoPi);
-            }
+        if (h.x < h.r) {
+          h.x = h.r;
+          h.vx = Math.abs(h.vx) * 0.45;
+        } else if (h.x > logicalWidth - h.r) {
+          h.x = logicalWidth - h.r;
+          h.vx = -Math.abs(h.vx) * 0.45;
+        }
+
+        const col = Math.max(0, Math.min(cols - 1, Math.round(h.x)));
+        const floorY = logicalHeight - heightMap[col] - h.r * 0.55;
+
+        if (h.y >= floorY) {
+          h.y = floorY;
+          if (h.bounces < 2 && Math.abs(h.vy) > 95) {
+            // Roll slightly downhill along the mound slope
+            const slope =
+              (col < cols - 2 ? heightMap[col + 2] : heightMap[col]) -
+              (col > 1 ? heightMap[col - 2] : heightMap[col]);
+            h.vy = -Math.abs(h.vy) * 0.34;
+            h.vx = h.vx * 0.55 - slope * 28;
+            h.vrot *= 0.6;
+            h.bounces += 1;
+            hIdx += 1;
+          } else {
+            drawHero(settledHeroCtx, h.x, h.y, h.rot, h.spriteIdx);
+            const last = heroActive.length - 1;
+            if (hIdx !== last) heroActive[hIdx] = heroActive[last];
+            heroActive.pop();
           }
-          ctx.fill();
+        } else {
+          hIdx += 1;
         }
       }
 
-      // Emit exact spawned count throttled to ~30fps + guaranteed final emission
+      // Composite layers: baked granular mound -> active falling grains -> baked heroes -> active tumbling heroes
+      ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+      ctx.drawImage(settledCanvas, 0, 0, logicalWidth, logicalHeight);
+
+      for (let j = 0; j < activeCount; j += 1) {
+        const sp = smallSprites[pshade[j]];
+        ctx.drawImage(sp, px[j] - sp.width / 2, py[j] - sp.height / 2);
+      }
+
+      ctx.drawImage(settledHeroCanvas, 0, 0, logicalWidth, logicalHeight);
+
+      for (let j = 0; j < heroActive.length; j += 1) {
+        const h = heroActive[j];
+        drawHero(ctx, h.x, h.y, h.rot, h.spriteIdx);
+      }
+
       if (spawnedCount === safeUnits || now - lastEmitTime >= 32) {
         lastEmitTime = now;
         onCountUpdateRef.current?.(spawnedCount);
       }
 
-      if (spawnedCount < safeUnits || activeCount > 0) {
+      if (spawnedCount < safeUnits || activeCount > 0 || heroActive.length > 0) {
         rafId = window.requestAnimationFrame(step);
       } else {
         onCountUpdateRef.current?.(safeUnits);
@@ -274,7 +445,7 @@ export default function CoconutDropCanvas({
     <div className="w-full">
       <canvas
         ref={canvasRef}
-        className="w-full h-[168px] rounded-2xl bg-white/5 border border-white/10 block"
+        className="w-full h-[176px] rounded-2xl bg-white/5 border border-white/10 block"
         aria-label={`ภาพจำลองมะพร้าวจริง ${safeUnits.toLocaleString('th-TH')} ลูก`}
       />
       <p className="mt-3 text-xs text-emerald-200/85 text-center tabular-nums">

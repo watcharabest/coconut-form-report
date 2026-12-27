@@ -19,8 +19,10 @@ import {
   Check,
   TrendingUp,
   RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import CoconutDropCanvas from './CoconutDropCanvas';
+import CelebrationCanvas from './CelebrationCanvas';
 import { getDynamicScalePair } from '../lib/storyAnalytics';
 
 const TOTAL_SLIDES = 4;
@@ -40,9 +42,8 @@ function formatInt(num) {
   return Math.round(num || 0).toLocaleString('th-TH');
 }
 
-function formatScaleValue(item, ratio = 1) {
-  const scaled = item.value * ratio;
-  return scaled.toLocaleString('th-TH', {
+function formatScaleValue(item) {
+  return item.value.toLocaleString('th-TH', {
     minimumFractionDigits: item.decimals,
     maximumFractionDigits: item.decimals,
   });
@@ -50,11 +51,11 @@ function formatScaleValue(item, ratio = 1) {
 
 /**
  * Smooth constant-rate (linear) count-up using requestAnimationFrame.
- * Stores { key, value } so state updates only happen inside rAF callbacks.
+ * Returns { value, done } and only updates state inside rAF callbacks.
  */
 function useConstantRateCounter(target, durationMs, active, triggerKey) {
   const key = `${triggerKey}:${target}:${durationMs}:${active}`;
-  const [state, setState] = useState({ key, value: 0 });
+  const [state, setState] = useState({ key, value: 0, done: false });
 
   useEffect(() => {
     if (!active) return undefined;
@@ -68,12 +69,12 @@ function useConstantRateCounter(target, durationMs, active, triggerKey) {
 
     const tick = (now) => {
       if (prefersReducedMotion || durationMs <= 0 || safeTarget === 0) {
-        setState({ key, value: safeTarget });
+        setState({ key, value: safeTarget, done: true });
         return;
       }
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / durationMs);
-      setState({ key, value: safeTarget * progress });
+      setState({ key, value: safeTarget * progress, done: progress >= 1 });
       if (progress < 1) {
         rafId = window.requestAnimationFrame(tick);
       }
@@ -85,13 +86,22 @@ function useConstantRateCounter(target, durationMs, active, triggerKey) {
     };
   }, [key, target, durationMs, active]);
 
-  return state.key === key ? state.value : 0;
+  return state.key === key
+    ? { value: state.value, done: state.done }
+    : { value: 0, done: false };
 }
 
-export default function CoconutWrappedModal({ isOpen, onClose, storyData, scalePair }) {
+export default function CoconutWrappedModal({
+  isOpen,
+  onClose,
+  storyData,
+  scalePair,
+  scaleOffset = 0,
+}) {
   const [slide, setSlide] = useState(0);
   const [slide1Count, setSlide1Count] = useState(0);
   const [dropReplayKey, setDropReplayKey] = useState(0);
+  const [celebrationKey, setCelebrationKey] = useState(0);
   const [exportState, setExportState] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const touchStartXRef = useRef(null);
   const cardRef = useRef(null);
@@ -119,27 +129,29 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
   const bestMonth = storyData?.bestMonth ?? null;
 
   // Slide 2: ~1.8s smooth linear count-up
-  const bestDayUnitsAnim = useConstantRateCounter(bestDay?.units ?? 0, 1800, isOpen && slide === 1, slide);
-  const bestDayProfitAnim = useConstantRateCounter(bestDay?.profit ?? 0, 1800, isOpen && slide === 1, slide);
-  const bestMonthUnitsAnim = useConstantRateCounter(bestMonth?.units ?? 0, 1800, isOpen && slide === 1, slide);
-  const bestMonthProfitAnim = useConstantRateCounter(bestMonth?.profit ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestDayUnitsCounter = useConstantRateCounter(bestDay?.units ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestDayProfitCounter = useConstantRateCounter(bestDay?.profit ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestMonthUnitsCounter = useConstantRateCounter(bestMonth?.units ?? 0, 1800, isOpen && slide === 1, slide);
+  const bestMonthProfitCounter = useConstantRateCounter(bestMonth?.profit ?? 0, 1800, isOpen && slide === 1, slide);
 
   // Slide 3: activeDays ~1.5s, profit ~280,000 THB/second
   const profitDurationMs = Math.max(1200, Math.min(6000, Math.round((Math.abs(totalProfit) / 280000) * 1000)));
-  const activeDaysAnim = useConstantRateCounter(activeDays, 1500, isOpen && slide === 2, slide);
-  const avgUnitsAnim = useConstantRateCounter(avgUnitsPerDay, 1500, isOpen && slide === 2, slide);
-  const totalProfitAnim = useConstantRateCounter(totalProfit, profitDurationMs, isOpen && slide === 2, slide);
+  const activeDaysCounter = useConstantRateCounter(activeDays, 1500, isOpen && slide === 2, slide);
+  const avgUnitsCounter = useConstantRateCounter(avgUnitsPerDay, 1500, isOpen && slide === 2, slide);
+  const totalProfitCounter = useConstantRateCounter(totalProfit, profitDurationMs, isOpen && slide === 2, slide);
+  const profitFinished = isOpen && slide === 2 && totalProfitCounter.done;
 
   if (!isOpen || !storyData) return null;
 
   const { buddhistYear } = storyData;
 
-  const activeScalePair =
+  const finalScalePair =
     Array.isArray(scalePair) && scalePair.length === 2
       ? scalePair
-      : getDynamicScalePair(totalUnits, 0);
+      : getDynamicScalePair(totalUnits, scaleOffset);
 
-  const slide1Ratio = totalUnits > 0 ? Math.min(1, slide1Count / totalUnits) : 1;
+  // 100% synced dynamic comparisons (both value and detail subtitle update together!)
+  const liveScalePair = getDynamicScalePair(slide1Count, scaleOffset);
 
   const goToSlide = (nextSlide) => {
     if (nextSlide === 0 && slide !== 0) {
@@ -198,15 +210,20 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-[#0B291C] text-white flex flex-col justify-between p-4 sm:p-6"
+      className="fixed inset-0 z-[100] bg-[#0B291C] text-white flex flex-col justify-between p-4 sm:p-6 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-label={`สรุปผลงานปี ${buddhistYear}`}
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
+      {/* Classy corner fireworks rendered behind Slide 3 content */}
+      {slide === 2 && (
+        <CelebrationCanvas active={profitFinished} replayKey={celebrationKey} />
+      )}
+
       {/* Top Progress Bars & Close */}
-      <div className="max-w-md w-full mx-auto space-y-3">
+      <div className="relative z-10 max-w-md w-full mx-auto space-y-3">
         <div className="grid grid-cols-4 gap-1.5">
           {Array.from({ length: TOTAL_SLIDES }).map((_, idx) => (
             <div
@@ -238,7 +255,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
       </div>
 
       {/* Slide Content */}
-      <div className="flex-1 flex items-center justify-center max-w-md w-full mx-auto py-3 overflow-y-auto">
+      <div className="relative z-10 flex-1 flex items-center justify-center max-w-md w-full mx-auto py-3 overflow-y-auto">
         {slide === 0 && (
           <div className="w-full space-y-4 text-center">
             <div className="space-y-1">
@@ -270,20 +287,32 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
               </button>
             </div>
 
+            {/* Distinct label/value layout so "ตึกใบหยก 2" never collides with "20.6 เท่า" */}
             <div className="grid grid-cols-1 gap-2 text-left">
-              {activeScalePair.map((item) => {
+              {liveScalePair.map((item) => {
                 const IconComp = SCALE_ICONS[item.icon] || Truck;
                 return (
                   <div
                     key={item.id}
-                    className="bg-white/8 border border-white/12 rounded-2xl px-4 py-3 flex items-center gap-3"
+                    data-testid={`wrapped-scale-${item.id}`}
+                    className="bg-white/8 border border-white/12 rounded-2xl px-4 py-3 flex items-center justify-between gap-3"
                   >
-                    <IconComp size={20} className="text-emerald-300 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-sm sm:text-base font-semibold text-white tabular-nums">
-                        {item.label} {formatScaleValue(item, slide1Ratio)} {item.unit}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <IconComp size={20} className="text-emerald-300 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-emerald-100 truncate">
+                          {item.label}
+                        </p>
+                        <p className="text-xs text-emerald-200/75 tabular-nums">
+                          {item.detail}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <p className="text-base sm:text-lg font-bold text-white leading-tight">
+                        {formatScaleValue(item)}
                       </p>
-                      <p className="text-xs text-emerald-200/80 tabular-nums">{item.detail}</p>
+                      <p className="text-xs text-emerald-200/80">{item.unit}</p>
                     </div>
                   </div>
                 );
@@ -309,7 +338,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                     {bestDay.dateLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้ {formatInt(bestDayUnitsAnim)} ลูก | กำไร ฿{formatInt(bestDayProfitAnim)}
+                    ขายได้ {formatInt(bestDayUnitsCounter.value)} ลูก | กำไร ฿{formatInt(bestDayProfitCounter.value)}
                   </p>
                 </>
               ) : (
@@ -328,7 +357,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                     {bestMonth.monthLabel}
                   </p>
                   <p className="text-base text-emerald-100 tabular-nums">
-                    ขายได้ {formatInt(bestMonthUnitsAnim)} ลูก | กำไร ฿{formatInt(bestMonthProfitAnim)}
+                    ขายได้ {formatInt(bestMonthUnitsCounter.value)} ลูก | กำไร ฿{formatInt(bestMonthProfitCounter.value)}
                   </p>
                 </>
               ) : (
@@ -347,25 +376,45 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
             <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-1.5">
               <p className="text-sm text-emerald-200 font-medium">จำนวนวันที่เปิดขาย</p>
               <div className="text-4xl font-bold text-white tabular-nums">
-                {formatInt(activeDaysAnim)} วัน
+                {formatInt(activeDaysCounter.value)} วัน
               </div>
               <p className="text-base text-emerald-100 tabular-nums">
-                เฉลี่ยวันละ {formatInt(avgUnitsAnim)} ลูก
+                เฉลี่ยวันละ {formatInt(avgUnitsCounter.value)} ลูก
               </p>
             </div>
 
-            <div className="bg-white/10 border border-white/15 rounded-2xl p-5 space-y-1.5">
+            <div
+              data-testid="wrapped-slide3-card"
+              className={`bg-[#113525]/95 rounded-2xl p-5 space-y-1.5 border transition-all duration-500 ${
+                profitFinished
+                  ? 'border-amber-300/60 shadow-[0_0_30px_rgba(251,191,36,0.25)]'
+                  : 'border-white/15'
+              }`}
+            >
               <div className="inline-flex items-center gap-1.5 text-sm text-emerald-200 font-medium">
                 <TrendingUp size={16} />
                 <span>กำไรสุทธิทั้งปี</span>
               </div>
               <div
                 data-testid="wrapped-slide3-profit"
-                className="text-4xl font-bold text-emerald-300 tabular-nums"
+                className={`text-4xl font-bold tabular-nums transition-colors duration-500 ${
+                  profitFinished ? 'text-amber-200' : 'text-emerald-300'
+                }`}
               >
-                ฿{formatInt(totalProfitAnim)}
+                ฿{formatInt(totalProfitCounter.value)}
               </div>
             </div>
+
+            {profitFinished && (
+              <button
+                type="button"
+                onClick={() => setCelebrationKey((k) => k + 1)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-200 hover:text-amber-100 px-3.5 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-amber-300/30 transition-colors cursor-pointer"
+              >
+                <Sparkles size={13} />
+                <span>จุดพลุอีกครั้ง</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -402,10 +451,16 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
                 <div style={{ fontSize: '30px', fontWeight: 700, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
                   {formatInt(totalUnits)} ลูก
                 </div>
-                <div style={{ fontSize: '12px', color: '#a7f3d0', marginTop: '4px', lineHeight: 1.5 }}>
-                  {activeScalePair.map((item) => (
-                    <div key={item.id}>
-                      {item.label}: {formatScaleValue(item, 1)} {item.unit}
+                <div style={{ fontSize: '12px', color: '#a7f3d0', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {finalScalePair.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px' }}
+                    >
+                      <span>{item.label}</span>
+                      <span style={{ fontWeight: 700, color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
+                        {formatScaleValue(item)} {item.unit}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -490,7 +545,7 @@ export default function CoconutWrappedModal({ isOpen, onClose, storyData, scaleP
       </div>
 
       {/* Bottom Prev / Next Navigation */}
-      <div className="max-w-md w-full mx-auto flex items-center gap-3">
+      <div className="relative z-10 max-w-md w-full mx-auto flex items-center gap-3">
         <button
           type="button"
           onClick={() => goToSlide(Math.max(0, slide - 1))}
